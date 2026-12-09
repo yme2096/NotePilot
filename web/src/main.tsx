@@ -1,0 +1,255 @@
+import { StrictMode, useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { get, set, del } from 'idb-keyval'
+import { AudioLines, Plus, Mic, Monitor, Upload, FileText, Star, Trash2, Search, Moon, Download, Square, Pause, Play } from 'lucide-react'
+import { capture, decode, maxSeconds } from './media'
+import { type Entry, type Segment, type Mode, modes, clock, cite, generate, retrieve, subtitles } from './notes'
+import { Account } from './account'
+import './style.css'
+
+const empty = (): Entry => ({id:crypto.randomUUID(), title:'Untitled session', created:new Date().toISOString(), duration:0, segments:[], outputs:{}, favorite:false, deleted:false})
+function App() {
+  const [entries, list] = useState<Entry[]>([])
+  const [ready, setReady] = useState(false)
+  const [active, select] = useState<string>()
+  const [view, show] = useState('All sessions')
+  const [input, choose] = useState('Microphone')
+  const [panel, showPanel] = useState<'Transcript'|'Notes'|'Ask'>('Transcript')
+  const [consent, agree] = useState(false)
+  const [language, setLanguage] = useState('')
+  const [model, setModel] = useState('tiny')
+  const [device, setDevice] = useState('')
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
+  const [seconds, tick] = useState(0)
+  const [recording, record] = useState<'idle'|'recording'|'paused'>('idle')
+  const [busy, setBusy] = useState(false)
+  const [message, notify] = useState('')
+  const [query, search] = useState('')
+  const [paste, setPaste] = useState('')
+  const [question, ask] = useState('')
+  const [thread, setThread] = useState<{question:string; segments:Segment[]}[]>([])
+  const [mode, setMode] = useState<Mode>('Detailed notes')
+  const [focus, setFocus] = useState('')
+  const [length, setLength] = useState('Medium')
+  const [format, setFormat] = useState('Markdown')
+  const [audioUrl, setAudioUrl] = useState('')
+  const [dark, setDark] = useState(localStorage.getItem('theme') === 'dark')
+  const audio = useRef<HTMLAudioElement>(null)
+  const recorder = useRef<MediaRecorder>(null)
+  const worker = useRef<Worker>(null)
+  const processingRun = useRef(0)
+  const entry = entries.find(item => item.id === active)
+  const update = (item: Entry) => list(current => [item,...current.filter(other => other.id !== item.id)])
+  const error = (cause: unknown) => notify(cause instanceof Error ? cause.message : String(cause))
+  useEffect(() => { get<Entry[]>('sessions').then(items => { list(items ?? []); setReady(true) }).catch(error) }, [])
+  useEffect(() => { if (ready) void set('sessions', entries).catch(error) }, [entries, ready])
+  useEffect(() => {
+    let current = true
+    let url: string | undefined
+    setAudioUrl('')
+    setThread([])
+    if (active) void get<Blob>('media:' + active).then(blob => {
+      if (blob && current) { url = URL.createObjectURL(blob); setAudioUrl(url) }
+    }).catch(error)
+    return () => { current = false; if (url) URL.revokeObjectURL(url) }
+  }, [active])
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    localStorage.setItem('theme', dark ? 'dark' : 'light')
+  }, [dark])
+  useEffect(() => {
+    if (recording !== 'recording') return
+    const timer = window.setInterval(() => tick(value => value + 1), 1000)
+    return () => clearInterval(timer)
+  }, [recording])
+  useEffect(() => { if (seconds >= maxSeconds && recorder.current?.state === 'recording') recorder.current.stop() }, [seconds])
+
+  function open(id: string) { select(id); show('Workspace'); showPanel('Transcript'); notify('') }
+  function newSession() { select(undefined); show('New session'); notify('') }
+  async function processMedia(blob: Blob, title: string, previous?: Entry) {
+    setBusy(true)
+    const run = ++processingRun.current
+    notify('Decoding audio…')
+    try {
+      const buffer = await decode(blob)
+      if (run !== processingRun.current) return
+      let current: Entry = { ...(previous ?? empty()), title, duration: buffer.length / 16000, segments: [], outputs: {} }
+      await set('media:' + current.id, blob)
+      if (run !== processingRun.current) return
+      update(current)
+      open(current.id)
+      notify('Loading local Whisper model…')
+      const job = new Worker(new URL('./transcribe.worker.ts', import.meta.url), {type:'module'})
+      worker.current = job
+      function complete(message: string) { job.terminate(); worker.current = null; notify(message); setBusy(false) }
+      job.onerror = e => complete(e.message || 'Transcription could not start.')
+      job.onmessage = ({data}) => {
+        if (data.type === 'error') complete(data.message)
+        if (data.type === 'status') notify(data.message)
+        if (data.type === 'chunk') {
+          current = {...current, segments:[...current.segments, ...data.segments]}
+          update(current)
+          notify('Transcribing locally · ' + data.progress + '%')
+        }
+        if (data.type === 'done') complete(current.segments.length ? 'Transcript ready.' : 'No speech was detected.')
+      }
+      job.postMessage({audio:buffer, model:'onnx-community/whisper-' + model, language}, [buffer.buffer])
+    } catch (cause) { if (run === processingRun.current) { error(cause); setBusy(false) } }
+  }
+  async function startRecording() {
+    if (!consent || busy) return
+    setBusy(true)
+    notify('')
+    let stream: MediaStream | undefined
+    try {
+      stream = await capture(input === 'Microphone' ? 'mic' : 'tab',device)
+      const captured = stream
+      const media = new MediaRecorder(new MediaStream(captured.getAudioTracks()))
+      recorder.current = media
+      const chunks: Blob[] = []
+      media.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
+      media.onstop = () => {
+        captured.getTracks().forEach(track => track.stop())
+        recorder.current = null
+        record('idle')
+        void processMedia(new Blob(chunks,{type:media.mimeType}),input + ' recording')
+      }
+      captured.getTracks().forEach(track => track.addEventListener('ended',() => { if (media.state !== 'inactive') media.stop() }))
+      media.start(1000)
+      tick(0)
+      record('recording')
+    } catch (cause) { stream?.getTracks().forEach(track => track.stop()); error(cause) }
+    finally { setBusy(false) }
+  }
+  async function exportEntry(item: Entry) {
+    try {
+      const note = item.outputs[mode] ?? item.segments.map(cite).join('\n')
+      let blob = new Blob([note],{type:'text/plain;charset=utf-8'})
+      const ext = format === 'Markdown' ? 'md' : format.toLowerCase()
+      if (format === 'JSON') blob = new Blob([JSON.stringify(item,null,2)],{type:'application/json'})
+      if (format === 'SRT' || format === 'VTT') blob = new Blob([subtitles(item.segments,format === 'VTT')],{type:'text/plain;charset=utf-8'})
+      if (format === 'DOCX') {
+        const { Document, Packer, Paragraph } = await import('docx')
+        blob = await Packer.toBlob(new Document({sections:[{children:note.split('\n').map(text => new Paragraph(text))}]}))
+      }
+      if (format === 'PDF') {
+        const { jsPDF } = await import('jspdf')
+        if (/[^\x00-\xff]/.test(note)) throw new Error('Use DOCX or Markdown for text that requires Unicode PDF fonts.')
+        const pdf = new jsPDF()
+        let y = 22
+        for (const line of pdf.splitTextToSize(note,170) as string[]) {
+          if (y > 275) { pdf.addPage(); y = 22 }
+          pdf.text(line,20,y); y += 6
+        }
+        blob = pdf.output('blob')
+      }
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url; link.download = item.title.replace(/[^\p{L}\p{N} -]/gu,'') + '.' + ext
+      link.click(); setTimeout(() => URL.revokeObjectURL(url),1000)
+    } catch(cause) { error(cause) }
+  }
+  useEffect(() => {
+    function receive(event: MessageEvent) {
+      if (event.origin !== location.origin || event.source !== window ||
+          event.data?.source !== 'notepilot-extension' || !(event.data.blob instanceof Blob)) return
+      const accepted = ready && !busy && recording === 'idle'
+      window.postMessage({source:'notepilot-web', id:event.data.id, accepted}, location.origin)
+      if (accepted) void processMedia(event.data.blob,'Browser tab recording')
+    }
+    window.addEventListener('message',receive)
+    return () => window.removeEventListener('message',receive)
+  }, [ready,busy,recording,language,model])
+
+  function writeNotes(item: Entry) {
+    const passages = item.segments.filter(segment=>segment.text.trim())
+    const transcript = passages.map(cite).join('\n')
+    if (transcript.length > 24_000) {
+      notify('Local AI drafts support up to 24,000 transcript characters. Use extractive notes for this session.')
+      return
+    }
+    const job = new Worker(new URL('./generate.worker.ts',import.meta.url),{type:'module'})
+    worker.current = job
+    setBusy(true)
+    notify('Starting local AI…')
+    const finish = (message:string) => {
+      job.terminate()
+      worker.current = null
+      setBusy(false)
+      notify(message)
+    }
+    job.onerror = event => finish(event.message || 'The local writing model could not start.')
+    job.onmessage = ({data}) => {
+      if (data.status) notify(data.status)
+      if (data.error) finish(data.error)
+      if (data.text) {
+        update({...item,outputs:{...item.outputs,[mode]:data.text}})
+        finish('AI draft ready. Check names, decisions and deadlines against the transcript.')
+      }
+    }
+    job.postMessage({text:transcript,mode})
+  }
+  const visible = entries.filter(item => (view === 'Trash' ? item.deleted : !item.deleted && (view !== 'Favorites' || item.favorite)) &&
+    [item.title,item.tags ?? '',...item.segments.map(s=>s.text)].some(text=>text.toLowerCase().includes(query.toLowerCase())))
+  const saved = entries.filter(item => !item.deleted)
+  return <div className="shell">
+    <aside className="rail">
+      <div className="brand"><span><AudioLines size={22}/></span><b>NotePilot</b></div>
+      <button className="primary new" disabled={!ready || busy || recording !== 'idle'} onClick={newSession}><Plus size={18}/> New session</button>
+      <nav>{(['All sessions','Favorites','Trash','Account'] as const).map((name,index) => { const Icon = [FileText,Star,Trash2,FileText][index]; return <button key={name} disabled={busy || recording !== 'idle'} className={view===name?'selected':''} onClick={() => { show(name); search(''); notify('') }}><Icon size={17}/>{name}</button> })}</nav>
+      <div className="rail-bottom"><button onClick={() => setDark(!dark)}><Moon size={17}/> {dark?'Light appearance':'Dark appearance'}</button><small>Media stays in this browser</small></div>
+    </aside>
+    <main>
+      <header className="top"><span>Workspace <span className="crumb">/</span> {view}</span><span className="status"><i/> Local workspace</span></header>
+      <div className="content">
+      {message && <div role="status" className="notice">{message} {busy && <button onClick={() => { processingRun.current++; worker.current?.terminate(); worker.current=null; setBusy(false); notify('Processing cancelled. Any saved segments are available.') }}>Cancel</button>}</div>}
+      {view === 'Account' ? <Account onImport={item=>{update(item);open(item.id)}}/> : view === 'New session' ? <>
+        <h1>New session</h1><p className="lead">Record, import or paste a transcript to start taking notes.</p>
+        <div className="choices">{['Microphone','Browser tab','Upload media','Paste transcript'].map((label,index) => { const Icon = [Mic,Monitor,Upload,FileText][index]; return <button disabled={busy || recording !== 'idle'} key={label} className={input===label?'picked':''} onClick={() => choose(label)}><Icon size={22}/>{label}</button> })}</div>
+        <section className="card setup">
+          <h2>{input}</h2>
+          {input !== 'Paste transcript' && <div className="controls"><label>Language<select value={language} onChange={e=>setLanguage(e.target.value)}><option value="">Auto detect</option><option value="english">English</option><option value="telugu">Telugu</option><option value="hindi">Hindi</option></select></label><label>Whisper model<select value={model} onChange={e=>setModel(e.target.value)}><option value="tiny">Tiny</option><option value="base">Base</option></select></label></div>}
+          {input === 'Paste transcript' ? <><textarea aria-label="Transcript" placeholder="Paste your transcript here…" value={paste} maxLength={250000} onChange={e=>setPaste(e.target.value)}/><button className="primary" disabled={!paste.trim()} onClick={() => { const item=empty(); item.title='Imported transcript'; item.segments=paste.trim().split(/\n+/).filter(line=>line.trim()).map(text=>({start:0,end:0,text:text.trim()})); update(item); open(item.id); setPaste('') }}>Create session</button></> :
+          input === 'Upload media' ? <label className="upload"><Upload size={26}/> Select audio or video · Up to 100 MB and 45 minutes<input type="file" accept="audio/*,video/*,.m4a,.mov" disabled={busy} onChange={e=>{ const file=e.target.files?.[0]; if(file) void processMedia(file,file.name.slice(0,160)) }}/></label> :
+          <>{input === 'Microphone' && <div className="controls"><label>Input device<select value={device} onChange={e=>setDevice(e.target.value)}><option value="">System default</option>{devices.map(item=><option key={item.deviceId} value={item.deviceId}>{item.label || 'Microphone'}</option>)}</select></label><button onClick={async()=>{ try{const s=await capture('mic',''); s.getTracks().forEach(t=>t.stop()); setDevices((await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput' && d.deviceId))}catch(cause){error(cause)} }}>Find microphones</button></div>}
+          <label className="check"><input type="checkbox" checked={consent} disabled={recording!=='idle'} onChange={e=>agree(e.target.checked)}/> I have permission to record this session.</label>
+          {recording === 'idle' ? <button className="primary" disabled={!consent || busy} onClick={startRecording}><Mic size={16}/> Start recording</button> : <div className="controls"><strong aria-live="polite" className="recording">{recording === 'paused' ? 'Paused' : '● Recording'} · {clock(seconds)}</strong><button onClick={() => { if (recording==='paused') { recorder.current?.resume(); record('recording') } else { recorder.current?.pause(); record('paused') } }}>{recording==='paused'?<Play size={15}/>:<Pause size={15}/>} {recording==='paused'?'Resume':'Pause'}</button><button onClick={()=>recorder.current?.stop()}><Square size={15}/> Stop</button></div>}</>}
+        </section>
+      </> : view === 'Workspace' && entry ? <>
+        <input className="title" aria-label="Session name" value={entry.title} readOnly={busy} maxLength={160} onChange={e=>update({...entry,title:e.target.value})}/>
+        <p className="lead">{new Date(entry.created).toLocaleDateString()} · {entry.duration ? clock(entry.duration) : 'Untimed transcript'}</p>
+        {audioUrl && <audio ref={audio} src={audioUrl} controls/>}
+        <div className="controls"><label>Tags<input aria-label="Tags" value={entry.tags ?? ''} disabled={busy} onChange={e=>update({...entry,tags:e.target.value})}/></label><button disabled={busy} onClick={()=>update({...entry,favorite:!entry.favorite})}><Star size={16} fill={entry.favorite?'currentColor':'none'}/> {entry.favorite?'Favorited':'Favorite'}</button>
+        <button disabled={busy} onClick={()=>{update({...entry,deleted:!entry.deleted});show(entry.deleted?'All sessions':'Trash')}}>{entry.deleted?'Restore':'Move to trash'}</button>
+        {entry.deleted && <button onClick={async()=>{ if(confirm('Permanently delete this session and its local audio?')) { await del('media:'+entry.id); list(items=>items.filter(i=>i.id!==entry.id)); show('Trash') } }}>Delete permanently</button>}
+        {audioUrl && <button disabled={busy} onClick={async()=>{try{const blob=await get<Blob>('media:'+entry.id); if(blob && (!entry.segments.length || confirm('Replace the current transcript and generated notes?'))) void processMedia(blob,entry.title,entry)}catch(cause){error(cause)}}}>Retry transcription</button>}
+        <label>Export format<select value={format} onChange={e=>setFormat(e.target.value)}>{['Markdown','TXT','JSON','SRT','VTT','PDF','DOCX'].map(f=><option key={f}>{f}</option>)}</select></label><button onClick={()=>exportEntry(entry)}><Download size={16}/> Export</button></div>
+        <div className="tabs">{(['Transcript','Notes','Ask'] as const).map(tab=><button key={tab} className={panel===tab?'selected':''} onClick={()=>showPanel(tab)}>{tab}</button>)}</div>
+        <section className="card workspace">
+        {panel === 'Transcript' && <><label className="search"><Search size={17}/><input value={query} placeholder="Find in transcript" onChange={e=>search(e.target.value)}/></label>
+          {entry.segments.map((segment,index)=>segment.text.toLowerCase().includes(query.toLowerCase()) && <div className="segment" key={index}>
+          <button disabled={!audioUrl} onClick={()=>{ if(audio.current) audio.current.currentTime=segment.start }}>{clock(segment.start)}</button>
+          <input aria-label={'Speaker for segment ' + (index + 1)} placeholder="Speaker" value={segment.speaker ?? ''} disabled={busy} onChange={e=>update({...entry,segments:entry.segments.map((s,i)=>i===index?{...s,speaker:e.target.value}:s)})}/>
+          <textarea aria-label={'Transcript segment ' + (index + 1)} value={segment.text} disabled={busy} onChange={e=>update({...entry,segments:entry.segments.map((s,i)=>i===index?{...s,text:e.target.value}:s)})}/></div>)}
+          {!entry.segments.length && <p>Transcript segments appear here as processing finishes.</p>}</>}
+        {panel === 'Notes' && <><div className="controls"><label>Output<select value={mode} onChange={e=>setMode(e.target.value as Mode)}>{modes.map(m=><option key={m}>{m}</option>)}</select></label>
+          {mode==='Custom notes' && <><label>Focus<input value={focus} onChange={e=>setFocus(e.target.value)}/></label><label>Length<select value={length} onChange={e=>setLength(e.target.value)}>{['Very short','Short','Medium','Detailed','Comprehensive'].map(l=><option key={l}>{l}</option>)}</select></label></>}
+          <button className="primary" disabled={busy || !entry.segments.length} onClick={()=>{if(!entry.outputs[mode] || confirm('Replace the current notes for this output?'))update({...entry,outputs:{...entry.outputs,[mode]:generate(entry,mode,focus,length)}})}}>Generate notes</button><button disabled={busy || !entry.segments.length} onClick={()=>{if(!entry.outputs[mode] || confirm("Replace the current output with a local AI draft?")) writeNotes(entry)}}>Draft with local AI</button></div>
+          <small>Extractive notes cite source passages. Check AI drafts against the transcript.</small>
+          <textarea className="editor" aria-label={mode} disabled={busy} value={entry.outputs[mode] ?? ''} placeholder="Generated notes appear here. Your edits save automatically." onChange={e=>update({...entry,outputs:{...entry.outputs,[mode]:e.target.value}})}/></>}
+        {panel === 'Ask' && <><p>Find passages related to a question.</p><form className="controls" onSubmit={e=>{e.preventDefault(); if(question.trim()){setThread(items=>[...items,{question,segments:retrieve(entry.segments,question)}]);ask('')}}}><input aria-label="Question" placeholder="What did the speaker say about…" value={question} onChange={e=>ask(e.target.value)}/><button className="primary">Find passages</button></form>
+          {thread.map((item,index)=><article key={index}><h3>{item.question}</h3>{item.segments.length ? item.segments.map((s,i)=><p key={i}>{cite(s)}</p>) : <p>No matching information in this transcript.</p>}</article>)}</>}
+        </section>
+        {!busy && <Account entry={entry} onImport={item=>{update(item);open(item.id)}}/>}
+      </> : <>
+        <div className="heading"><div><h1>{view==='All sessions'?'Your sessions':view}</h1><p className="lead">Recordings, transcripts and notes in one place.</p></div><button className="primary" disabled={!ready} onClick={newSession}><Plus size={18}/> New session</button></div>
+        {view==='All sessions' && <div className="stats"><div><FileText size={19}/><strong>{saved.length}</strong><span>Sessions</span></div><div><AudioLines size={19}/><strong>{clock(saved.reduce((sum,item)=>sum+item.duration,0))}</strong><span>Recorded time</span></div><div><Star size={19}/><strong>{saved.reduce((sum,item)=>sum+Object.keys(item.outputs).length,0)}</strong><span>Notes saved</span></div></div>}
+        <section className="card library"><div className="library-head"><h2>{view==='All sessions'?'Session history':view}</h2><label className="search"><Search size={17}/><input aria-label="Search sessions" placeholder="Search sessions" value={query} onChange={e=>search(e.target.value)}/></label></div>
+        {visible.length ? visible.map(item=><button className="row" key={item.id} onClick={()=>{search('');open(item.id)}}><FileText size={21}/><span><b>{item.title}</b><small>{new Date(item.created).toLocaleDateString()}</small></span><span>{item.duration ? clock(item.duration) : 'Text'}</span></button>) :
+        <div className="empty"><span><AudioLines size={27}/></span><h3>{query?'No matching sessions':view==='All sessions'?'No sessions yet':'Nothing here yet'}</h3><p>{view==='All sessions'&&!query?'Start with a recording, media file or pasted transcript.':''}</p>{view==='All sessions'&&!query&&<button className="primary" disabled={!ready} onClick={newSession}><Plus size={16}/> Create a session</button>}</div>}</section>
+      </>}
+      </div>
+    </main>
+  </div>
+}
+createRoot(document.getElementById('root')!).render(<StrictMode><App/></StrictMode>)

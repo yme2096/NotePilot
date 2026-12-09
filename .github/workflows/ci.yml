@@ -1,0 +1,35 @@
+name: NotePilot CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+        working-directory: web
+      - run: npm run build && npm test
+        working-directory: web
+      - name: Build and start the deployment image with PostgreSQL
+        run: docker compose up -d --build
+      - name: Exercise the combined application and account isolation
+        run: node scripts/api-smoke.mjs
+      - name: Show service diagnostics on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Stop the disposable services
+        if: always()
+        run: docker compose down
+      - name: Check and package the Chrome extension
+        run: |
+          for file in extension/*.js; do node --check "$file" || exit 1; done
+          (cd extension && zip -r ../NotePilot-Chrome.zip .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NotePilot-Chrome
+          path: NotePilot-Chrome.zip

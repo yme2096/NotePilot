@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: notepilot
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_USER
+        sync: false
+      - key: DATABASE_PASSWORD
+        sync: false
+      - key: APP_ORIGIN
+        sync: false
