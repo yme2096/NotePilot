@@ -4,8 +4,9 @@ async function transfer(url, target) {
   const origin = new URL(target).origin
   const pattern = origin.replace(/:\d+$/, '') + '/*'
   if (!await chrome.permissions.contains({origins:[pattern]})) throw new Error('Allow access to your NotePilot site first.')
-  const [tab] = await chrome.tabs.query({url:pattern})
-  if (!tab?.id || new URL(tab.url).origin !== origin) throw new Error('Open your NotePilot workspace first.')
+  const tabs = await chrome.tabs.query({url:pattern})
+  const tab = tabs.find(candidate => candidate.url && new URL(candidate.url).origin === origin)
+  if (!tab?.id) throw new Error('Open your NotePilot workspace first.')
   const endpoint = {tabId:tab.id}
   const [{result:ready}] = await chrome.scripting.executeScript({target:endpoint, func:() =>
     Boolean(document.querySelector('meta[name="notepilot-bridge"]'))

@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { get, set, del } from 'idb-keyval'
 import { AudioLines, Plus, Mic, Monitor, Upload, FileText, Star, Trash2, Search, Moon, Download, Square, Pause, Play } from 'lucide-react'
-import { capture, decode, maxSeconds } from './media'
+import { capture, decode, maxBytes, maxSeconds } from './media'
 import { type Entry, type Segment, type Mode, modes, clock, cite, generate, retrieve, subtitles } from './notes'
 import { Account } from './account'
 import './style.css'
@@ -153,7 +153,7 @@ function App() {
     function receive(event: MessageEvent) {
       if (event.origin !== location.origin || event.source !== window ||
           event.data?.source !== 'notepilot-extension' || !(event.data.blob instanceof Blob)) return
-      const accepted = ready && !busy && recording === 'idle'
+      const accepted = ready && !busy && recording === 'idle' && event.data.blob.size > 0 && event.data.blob.size <= maxBytes
       window.postMessage({source:'notepilot-web', id:event.data.id, accepted}, location.origin)
       if (accepted) void processMedia(event.data.blob,'Browser tab recording')
     }
@@ -210,7 +210,7 @@ function App() {
           <h2>{input}</h2>
           {input !== 'Paste transcript' && <div className="controls"><label>Language<select value={language} onChange={e=>setLanguage(e.target.value)}><option value="">Auto detect</option><option value="english">English</option><option value="telugu">Telugu</option><option value="hindi">Hindi</option></select></label><label>Whisper model<select value={model} onChange={e=>setModel(e.target.value)}><option value="tiny">Tiny</option><option value="base">Base</option></select></label></div>}
           {input === 'Paste transcript' ? <><textarea aria-label="Transcript" placeholder="Paste your transcript here…" value={paste} maxLength={250000} onChange={e=>setPaste(e.target.value)}/><button className="primary" disabled={!paste.trim()} onClick={() => { const item=empty(); item.title='Imported transcript'; item.segments=paste.trim().split(/\n+/).filter(line=>line.trim()).map(text=>({start:0,end:0,text:text.trim()})); update(item); open(item.id); setPaste('') }}>Create session</button></> :
-          input === 'Upload media' ? <label className="upload"><Upload size={26}/> Select audio or video · Up to 100 MB and 45 minutes<input type="file" accept="audio/*,video/*,.m4a,.mov" disabled={busy} onChange={e=>{ const file=e.target.files?.[0]; if(file) void processMedia(file,file.name.slice(0,160)) }}/></label> :
+          input === 'Upload media' ? <label className="upload"><Upload size={26}/> Select audio or video · Up to 100 MB and 60 minutes<input type="file" accept="audio/*,video/*,.m4a,.mov" disabled={busy} onChange={e=>{ const file=e.target.files?.[0]; if(file) void processMedia(file,file.name.slice(0,160)) }}/></label> :
           <>{input === 'Microphone' && <div className="controls"><label>Input device<select value={device} onChange={e=>setDevice(e.target.value)}><option value="">System default</option>{devices.map(item=><option key={item.deviceId} value={item.deviceId}>{item.label || 'Microphone'}</option>)}</select></label><button onClick={async()=>{ try{const s=await capture('mic',''); s.getTracks().forEach(t=>t.stop()); setDevices((await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput' && d.deviceId))}catch(cause){error(cause)} }}>Find microphones</button></div>}
           <label className="check"><input type="checkbox" checked={consent} disabled={recording!=='idle'} onChange={e=>agree(e.target.checked)}/> I have permission to record this session.</label>
           {recording === 'idle' ? <button className="primary" disabled={!consent || busy} onClick={startRecording}><Mic size={16}/> Start recording</button> : <div className="controls"><strong aria-live="polite" className="recording">{recording === 'paused' ? 'Paused' : '● Recording'} · {clock(seconds)}</strong><button onClick={() => { if (recording==='paused') { recorder.current?.resume(); record('recording') } else { recorder.current?.pause(); record('paused') } }}>{recording==='paused'?<Play size={15}/>:<Pause size={15}/>} {recording==='paused'?'Resume':'Pause'}</button><button onClick={()=>recorder.current?.stop()}><Square size={15}/> Stop</button></div>}</>}

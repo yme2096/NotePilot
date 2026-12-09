@@ -1,4 +1,5 @@
 import { env, pipeline } from '@huggingface/transformers'
+import { selectWindowSegments, transcriptionWindows } from './transcription-chunks'
 type Recognizer = Awaited<ReturnType<typeof create>>
 env.backends.onnx.wasm!.numThreads = 1
 let recognizer: Recognizer | undefined
@@ -19,22 +20,14 @@ self.onmessage = async ({data}) => {
       recognizer = await create(model, 'wasm')
       activeModel = model
     }
-    const size = 16000 * 120
-    for (let offset = 0; offset < audio.length; offset += size) {
-      const result = await recognizer(audio.subarray(offset, offset + size), {
+    for (const window of transcriptionWindows(audio.length)) {
+      const result = await recognizer(audio.subarray(window.readStart, window.readEnd), {
         return_timestamps: true, chunk_length_s: 28, stride_length_s: 4, task: 'transcribe',
         ...(language ? {language} : {})
       })
       const item = Array.isArray(result) ? result[0] : result
-      const base = offset / 16000
-      const max = Math.min(size, audio.length - offset) / 16000
-      const segments = (item.chunks ?? []).flatMap(chunk => {
-        const [start, end] = chunk.timestamp
-        const text = chunk.text.trim()
-        const stop = Math.min(end ?? max, max)
-        return text && start != null && start < stop ? [{ start: base + start, end: base + stop, text }] : []
-      })
-      self.postMessage({type:'chunk',segments, progress: Math.min(100, Math.round(100 * (offset + size) / audio.length))})
+      const segments = selectWindowSegments(item.chunks ?? [], window)
+      self.postMessage({type:'chunk',segments, progress: Math.round(100 * window.end / audio.length)})
     }
     self.postMessage({type:'done'})
   } catch (error) {

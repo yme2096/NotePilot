@@ -59,7 +59,7 @@ chrome.runtime.onMessage.addListener((msg,sender,send) => {
         }
         tab.getAudioTracks()[0].onended = () => { if (recorder.state !== 'inactive') recorder.stop() }
         recorder.start(1000)
-        limit = setTimeout(()=>{if(recorder.state!=='inactive')recorder.stop()},45*60000)
+        limit = setTimeout(()=>{if(recorder.state!=='inactive')recorder.stop()},60*60000)
         await chrome.storage.session.set({state:'recording',started:Date.now(),error:''})
       } catch (error) { await stopResources(); throw error }
     }

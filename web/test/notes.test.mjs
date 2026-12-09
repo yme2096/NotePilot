@@ -33,3 +33,20 @@ test('subtitles use the correct precision and separators',()=>{
   assert.match(subtitles(entry.segments,true),/^WEBVTT\n\n1\n00:00:01\.250/)
   assert.equal(clock(3661),'01:01:01')
 })
+
+test('detailed notes and minutes preserve decisions, owners, and deadlines through one hour', () => {
+  const segments = [
+    {start:12,end:17,text:'The agenda is a release readiness review.'},
+    {start:1790,end:1805,text:'We approved keeping the current release date.',speaker:'Divya'},
+    {start:3590,end:3599,text:'Ravi will send the security report by Friday.',speaker:'Ravi'},
+  ]
+  const hour = {...entry,duration:3600,segments}
+  for (const mode of ['Detailed notes','Minutes of meeting']) {
+    const notes = generate(hour,mode)
+    for (const segment of segments) assert.ok(notes.includes(segment.text))
+  }
+  const minutes = generate(hour,'Minutes of meeting')
+  assert.match(minutes,/Decisions\n- \[00:29:50\] Divya: We approved/)
+  assert.match(minutes,/Possible action items\n- \[00:59:50\] Ravi: Ravi will send the security report by Friday/)
+  assert.match(minutes,/Meeting date: Not specified/)
+})
