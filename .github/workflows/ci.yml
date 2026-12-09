@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -67,3 +67,18 @@ jobs:
         with:
           name: NotePilot-Chrome
           path: NotePilot-Chrome.zip
+  public-smoke:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify deployed API and account isolation
+        env:
+          NOTEPILOT_ORIGIN: https://notepilot-yme2096.onrender.com
+        run: |
+          curl --fail --silent --show-error --max-time 15 --retry 30 --retry-delay 10 --retry-all-errors "$NOTEPILOT_ORIGIN/api/v1/health"
+          node scripts/api-smoke.mjs
