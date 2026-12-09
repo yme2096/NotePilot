@@ -21,13 +21,19 @@ self.onmessage = async ({data}) => {
       activeModel = model
     }
     for (const window of transcriptionWindows(audio.length)) {
-      const result = await recognizer(audio.subarray(window.readStart, window.readEnd), {
+      const samples = audio.subarray(window.readStart, window.readEnd)
+      const progress = Math.round(100 * window.end / audio.length)
+      if (!samples.some(sample => sample !== 0)) {
+        self.postMessage({type:'chunk',segments:[],progress})
+        continue
+      }
+      const result = await recognizer(samples, {
         return_timestamps: true, chunk_length_s: 28, stride_length_s: 4, task: 'transcribe',
         ...(language ? {language} : {})
       })
       const item = Array.isArray(result) ? result[0] : result
       const segments = selectWindowSegments(item.chunks ?? [], window)
-      self.postMessage({type:'chunk',segments, progress: Math.round(100 * window.end / audio.length)})
+      self.postMessage({type:'chunk',segments, progress})
     }
     self.postMessage({type:'done'})
   } catch (error) {

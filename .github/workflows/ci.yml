@@ -25,14 +25,32 @@ jobs:
           npm install --no-save --package-lock=false playwright@1.56.1
           npx playwright install --with-deps chromium
           curl --fail --silent --show-error --location --retry 3 https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav -o /tmp/notepilot-test.wav
+          python3 - <<'PY'
+          import wave
+          with wave.open('/tmp/notepilot-test.wav', 'rb') as original:
+              assert original.getnchannels() == 1 and original.getsampwidth() == 2
+              rate = original.getframerate()
+              clip = original.readframes(original.getnframes())
+          assert rate % 8000 == 0
+          ratio = rate // 8000
+          clip = b''.join(clip[pos:pos+2] for pos in range(0, len(clip), ratio * 2))
+          frames = bytearray(3600 * 8000 * 2)
+          for second in (12, 1792, 3582):
+              pos = second * 8000 * 2
+              frames[pos:pos+len(clip)] = clip
+          with wave.open('/tmp/notepilot-hour.wav', 'wb') as hour:
+              hour.setparams((1, 2, 8000, 0, 'NONE', 'not compressed'))
+              hour.writeframes(frames)
+          PY
           node --input-type=module <<'NODE'
+          import { writeFile } from 'node:fs/promises'
           import assert from 'node:assert/strict'
           import { chromium } from 'playwright'
           const browser = await chromium.launch()
           const page = await browser.newPage()
           page.on('pageerror', error => console.error(error.message))
           try {
-            await page.goto('https://notepilot-yme2096.onrender.com')
+            await page.goto('http://localhost:8080')
             await page.getByRole('button', { name: 'New session', exact: true }).first().click()
             await page.getByRole('button', { name: 'Upload media', exact: true }).click()
             await page.getByLabel('Language').selectOption('english')
@@ -45,11 +63,93 @@ jobs:
             await page.getByText(/^AI draft ready\./).waitFor({ timeout: 240000 })
             assert.ok((await page.getByRole('textbox', { name: 'Detailed notes' }).inputValue()).trim().length > 10)
             console.log('PASS: real browser Whisper transcript and local AI notes using public-domain speech.')
+            async function transcribe(path, language) {
+              await page.getByRole('button', {name:'New session', exact:true}).first().click()
+              await page.getByRole('button', {name:'Upload media', exact:true}).click()
+              await page.getByLabel('Language').selectOption(language)
+              await page.locator('input[type=file]').setInputFiles(path)
+              await page.getByText('Transcript ready.', {exact:true}).waitFor({timeout:240000})
+              return page.getByRole('textbox', {name:/^Transcript segment/}).evaluateAll(items => items.map(item => item.value).join(' '))
+            }
+            await transcribe('/tmp/notepilot-hour.wav', 'english')
+            const timed = await page.locator('.segment').evaluateAll(rows => rows.map(row => ({
+              time:row.querySelector('button')?.textContent?.trim(),
+              text:row.querySelector('textarea')?.value
+            })))
+            for (const interval of [/^00:00:/, /^00:(29|30):/, /^00:59:/]) {
+              assert.ok(timed.some(segment => interval.test(segment.time ?? '') && /country/i.test(segment.text ?? '')),
+                'Expected a speech marker around ' + interval)
+            }
+            console.log('PASS: 60-minute upload preserved speech near the start, midpoint and end.')
+            function wordErrorRate(reference, hypothesis) {
+              const words = value => (value.normalize('NFC').toLowerCase().match(/[\\p{L}\\p{M}\\p{N}]+/gu) ?? [])
+              const expected = words(reference), actual = words(hypothesis)
+              let previous = Array.from({length:actual.length + 1}, (_,index)=>index)
+              for (const [i, word] of expected.entries()) {
+                const row = [i+1]
+                for (const [j, candidate] of actual.entries())
+                  row.push(Math.min(row[j]+1, previous[j+1]+1, previous[j]+Number(word!==candidate)))
+                previous = row
+              }
+              return previous[actual.length] / Math.max(1,expected.length)
+            }
+            for (const [config, language] of [['te_in','telugu'],['hi_in','hindi']]) {
+              let reference, path
+              try {
+                const rows = await fetch('https://datasets-server.huggingface.co/first-rows?dataset=google%2Ffleurs&config='+config+'&split=validation',{signal:AbortSignal.timeout(30000)})
+                if (!rows.ok) throw new Error('Dataset HTTP '+rows.status)
+                const data = (await rows.json()).rows[0].row
+                reference = data.transcription
+                const audio = await fetch(data.audio[0].src,{signal:AbortSignal.timeout(30000)})
+                if (!audio.ok) throw new Error('Audio HTTP '+audio.status)
+                path = '/tmp/notepilot-'+config+'.wav'
+                await writeFile(path,Buffer.from(await audio.arrayBuffer()))
+              } catch (error) {
+                console.log('SKIP '+language+': reference audio unavailable ('+error.message+')')
+                continue
+              }
+              const actual = await transcribe(path, language)
+              console.log('EVALUATED '+language+' FLEURS validation row 0: word error rate '+(100*wordErrorRate(reference,actual)).toFixed(1)+'%.')
+            }
           } catch (error) {
             console.error(await page.locator('body').innerText())
             throw error
           } finally {
             await browser.close()
+          }
+          NODE
+      - name: Check unpacked extension startup and recording consent
+        working-directory: web
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import { mkdtemp, rm } from 'node:fs/promises'
+          import { tmpdir } from 'node:os'
+          import { join, resolve } from 'node:path'
+          import { chromium } from 'playwright'
+          const profile = await mkdtemp(join(tmpdir(), 'notepilot-chrome-'))
+          const extension = resolve('../extension')
+          const browser = await chromium.launchPersistentContext(profile, {
+            channel: 'chromium', args: ['--disable-extensions-except=' + extension, '--load-extension=' + extension]
+          })
+          try {
+            const worker = browser.serviceWorkers()[0] ?? await browser.waitForEvent('serviceworker', {timeout:15000})
+            const popup = await browser.newPage()
+            await popup.goto(new URL('popup.html', worker.url()).href)
+            const start = popup.getByRole('button', {name:'Start tab capture'})
+            assert.equal(await start.isDisabled(), true)
+            await popup.getByRole('checkbox', {name:'I have permission to record this tab.'}).check()
+            await start.evaluate(button => new Promise(resolve => {
+              if (!button.disabled) return resolve()
+              const watcher = new MutationObserver(() => {
+                if (!button.disabled) { watcher.disconnect(); resolve() }
+              })
+              watcher.observe(button,{attributes:true,attributeFilter:['disabled']})
+            }))
+            console.log('PASS: unpacked Chrome extension starts and requires recording consent.')
+          } finally {
+            await browser.close()
+            await rm(profile, {recursive:true,force:true})
           }
           NODE
       - name: Show service diagnostics on failure
