@@ -19,6 +19,40 @@ jobs:
         run: docker compose up -d --build
       - name: Exercise the combined application and account isolation
         run: node scripts/api-smoke.mjs
+      - name: Verify browser transcription and local AI with synthetic speech
+        working-directory: web
+        run: |
+          npm install --no-save --package-lock=false playwright@1.56.1
+          npx playwright install --with-deps chromium
+          sudo apt-get update
+          sudo apt-get install -y espeak
+          espeak -w /tmp/notepilot-test.wav "The team approved the budget. Alex will send the report on Friday."
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import { chromium } from 'playwright'
+          const browser = await chromium.launch()
+          const page = await browser.newPage()
+          page.on('pageerror', error => console.error(error.message))
+          try {
+            await page.goto('http://localhost:8080')
+            await page.getByRole('button', { name: 'New session', exact: true }).first().click()
+            await page.getByRole('button', { name: 'Upload media', exact: true }).click()
+            await page.locator('input[type=file]').setInputFiles('/tmp/notepilot-test.wav')
+            await page.getByText('Transcript ready.', { exact: true }).waitFor({ timeout: 240000 })
+            const segments = await page.getByRole('textbox', { name: /^Transcript segment/ }).evaluateAll(items => items.map(item => item.value))
+            assert.match(segments.join(' '), /budget/i)
+            await page.getByRole('button', { name: 'Notes', exact: true }).click()
+            await page.getByRole('button', { name: 'Draft with local AI' }).click()
+            await page.getByText(/^AI draft ready\./).waitFor({ timeout: 240000 })
+            assert.ok((await page.getByRole('textbox', { name: 'Detailed notes' }).inputValue()).trim().length > 10)
+            console.log('PASS: real browser Whisper transcript and local AI notes using synthetic speech.')
+          } catch (error) {
+            console.error(await page.locator('body').innerText())
+            throw error
+          } finally {
+            await browser.close()
+          }
+          NODE
       - name: Show service diagnostics on failure
         if: failure()
         run: docker compose logs --no-color
