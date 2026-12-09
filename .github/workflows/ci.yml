@@ -69,6 +69,7 @@ jobs:
               await page.getByRole('button', {name:'New session', exact:true}).first().click()
               await page.getByRole('button', {name:'Upload media', exact:true}).click()
               await page.getByLabel('Language').selectOption(language)
+              if (language !== 'english') await page.getByLabel('Whisper model').selectOption('small')
               await page.locator('input[type=file]').setInputFiles(path)
               await page.getByText('Transcript ready.', {exact:true}).waitFor({timeout:240000})
               return page.getByRole('textbox', {name:/^Transcript segment/}).evaluateAll(items => items.map(item => item.value).join(' '))
@@ -111,7 +112,7 @@ jobs:
                 continue
               }
               const actual = await transcribe(path, language)
-              console.log('EVALUATED '+language+' FLEURS validation row 0: word error rate '+(100*wordErrorRate(reference,actual)).toFixed(1)+'%.')
+              console.log('EVALUATED '+language+' FLEURS validation row 0 with Whisper small: word error rate '+(100*wordErrorRate(reference,actual)).toFixed(1)+'%.')
             }
           } catch (error) {
             console.error(await page.locator('body').innerText())
