@@ -25,9 +25,11 @@ jobs:
           npm install --no-save --package-lock=false playwright@1.56.1
           npx playwright install --with-deps chromium
           curl --fail --silent --show-error --location --retry 3 https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav -o /tmp/notepilot-test.wav
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
+          ffmpeg -hide_banner -loglevel error -y -i /tmp/notepilot-test.wav -ac 1 -ar 8000 -c:a pcm_s16le /tmp/notepilot-test-mono.wav
           python3 - <<'PY'
           import wave
-          with wave.open('/tmp/notepilot-test.wav', 'rb') as original:
+          with wave.open('/tmp/notepilot-test-mono.wav', 'rb') as original:
               assert original.getnchannels() == 1 and original.getsampwidth() == 2
               rate = original.getframerate()
               clip = original.readframes(original.getnframes())
