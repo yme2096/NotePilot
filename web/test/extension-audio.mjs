@@ -18,7 +18,7 @@ window.addEventListener('message', event => {
 const temp = await mkdtemp(join(tmpdir(), 'notepilot-audio-'))
 const extension = join(temp, 'extension')
 const servers = []
-let browser
+let browser, popup
 
 async function listen() {
   const server = createServer((_request, response) => {
@@ -74,7 +74,7 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
   await decoy.goto(decoyOrigin)
   const destination = await browser.newPage()
   await destination.goto(receiverOrigin)
-  const popup = await browser.newPage()
+  popup = await browser.newPage()
   popup.setDefaultTimeout(15000)
   await popup.goto(new URL('popup.html', worker.url()).href)
 
@@ -117,6 +117,9 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
   assert.ok(audio.duration >= 1, JSON.stringify(audio))
   assert.ok(audio.tab > 0.025 && audio.microphone > 0.025, JSON.stringify(audio))
   console.log('PASS: consent, MediaRecorder, two-source mixing, and direct transfer to the exact localhost origin.', audio)
+} catch (error) {
+  console.error('Popup state:', await popup?.locator('body').innerText().catch(() => 'unavailable'))
+  throw error
 } finally {
   await browser?.close()
   await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))))
