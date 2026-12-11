@@ -70,6 +70,7 @@ jobs:
               await page.getByRole('button', {name:'Upload media', exact:true}).click()
               await page.getByLabel('Language').selectOption(language)
               if (language !== 'english') await page.getByLabel('Whisper model').selectOption('small')
+              else await page.getByLabel('Whisper model').selectOption('tiny')
               await page.locator('input[type=file]').setInputFiles(path)
               await page.getByText('Transcript ready.', {exact:true}).waitFor({timeout:240000})
               return page.getByRole('textbox', {name:/^Transcript segment/}).evaluateAll(items => items.map(item => item.value).join(' '))
@@ -96,23 +97,21 @@ jobs:
               }
               return previous[actual.length] / Math.max(1,expected.length)
             }
-            for (const [config, language] of [['te_in','telugu'],['hi_in','hindi']]) {
-              let reference, path
-              try {
-                const rows = await fetch('https://datasets-server.huggingface.co/first-rows?dataset=google%2Ffleurs&config='+config+'&split=validation',{signal:AbortSignal.timeout(30000)})
-                if (!rows.ok) throw new Error('Dataset HTTP '+rows.status)
-                const data = (await rows.json()).rows[0].row
-                reference = data.transcription
-                const audio = await fetch(data.audio[0].src,{signal:AbortSignal.timeout(30000)})
-                if (!audio.ok) throw new Error('Audio HTTP '+audio.status)
-                path = '/tmp/notepilot-'+config+'.wav'
+            for (const [config, language] of [['en_us','english'],['hi_in','hindi'],['te_in','telugu']]) {
+              const response = await fetch('https://datasets-server.huggingface.co/first-rows?dataset=google%2Ffleurs&config='+config+'&split=validation',{signal:AbortSignal.timeout(30000)})
+              if (!response.ok) throw new Error(language + ' reference dataset HTTP ' + response.status)
+              const rows = (await response.json()).rows.slice(0,3)
+              assert.equal(rows.length,3)
+              const scores = []
+              for (const {row_idx: index,row} of rows) {
+                const audio = await fetch(row.audio[0].src,{signal:AbortSignal.timeout(30000)})
+                if (!audio.ok) throw new Error(language + ' reference audio HTTP ' + audio.status)
+                const path = '/tmp/notepilot-'+config+'-'+index+'.wav'
                 await writeFile(path,Buffer.from(await audio.arrayBuffer()))
-              } catch (error) {
-                console.log('SKIP '+language+': reference audio unavailable ('+error.message+')')
-                continue
+                scores.push(100*wordErrorRate(row.transcription,await transcribe(path,language)))
               }
-              const actual = await transcribe(path, language)
-              console.log('EVALUATED '+language+' FLEURS validation row 0 with Whisper small: word error rate '+(100*wordErrorRate(reference,actual)).toFixed(1)+'%.')
+              const mean = scores.reduce((sum,score)=>sum+score,0)/scores.length
+              console.log('EVALUATED '+language+' '+scores.length+' FLEURS clips: mean per-clip WER '+mean.toFixed(1)+'%, clips '+scores.map(score=>score.toFixed(1)+'%').join(', '))
             }
           } catch (error) {
             console.error(await page.locator('body').innerText())
