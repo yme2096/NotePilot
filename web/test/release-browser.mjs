@@ -52,9 +52,19 @@ try {
   await status.filter({hasText:'Processing cancelled'}).waitFor()
   resume()
   await page.unroute(model, slowModel)
+  let releaseReload
+  const waitReload = new Promise(resolve => { releaseReload = resolve })
+  const stallDuringReload = async route => { await waitReload; await route.abort().catch(()=>{}) }
+  await page.route(model,stallDuringReload)
+  await retry.click()
+  await button('Cancel').waitFor()
+  await page.reload()
+  releaseReload()
+  await page.unroute(model,stallDuringReload)
+  await page.getByRole('button',{name:/notepilot-release-test\.wav/}).click()
   await retry.click()
   await status.filter({hasText:'Transcript ready.'}).waitFor({timeout:240000})
-  console.log('PASS: model failure, cancellation and retry from the original saved audio.')
+  console.log('PASS: model failure, cancellation, refresh during retry and recovery from the original saved audio.')
 
   await newSession('Paste transcript')
   await page.getByRole('textbox',{name:'Transcript',exact:true}).fill(fixture.join('\n'))
@@ -62,7 +72,7 @@ try {
   await page.getByLabel('Session name').fill(title)
   await button('Notes').click()
   for (const output of ['Detailed notes','Quick summary','Detailed summary','Minutes of meeting']) {
-    await page.getByLabel('Output',{exact:true}).selectOption(output)
+    await page.getByLabel('Output').selectOption(output)
     await button('Generate notes').click()
     const notes = await page.getByRole('textbox',{name:output,exact:true}).inputValue()
     for (const fact of fixture) assert.ok(notes.includes(fact),output + ' omitted: ' + fact)
