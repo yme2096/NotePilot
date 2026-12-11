@@ -22,7 +22,8 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: |
           curl -fsSL --retry 3 https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav -o /tmp/notepilot-release-test.wav
-          npm run dev -- --host 127.0.0.1 > /tmp/notepilot-vite.log 2>&1 &
+          npm run build
+          npm run preview -- --host 127.0.0.1 --port 5173 > /tmp/notepilot-vite.log 2>&1 &
           trap 'kill $! 2>/dev/null || true' EXIT
           curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:5173/ >/dev/null
           node test/release-browser.mjs /tmp/notepilot-release-test.wav
