@@ -158,8 +158,10 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
     }
     return null
   })
-  assert.match(download?.filename ?? '', /NotePilot-tab-.*\.webm$/)
-  assert.ok(download?.bytes > 0)
+  assert.ok(download?.filename, 'The browser must complete the WebM download')
+  const downloadedWebm = await readFile(download.filename)
+  assert.ok(downloadedWebm.length > 4)
+  assert.equal(downloadedWebm.subarray(0,4).toString('hex'),'1a45dfa3','Expected a WebM container header')
   console.log('PASS: pause/resume, missing and busy destination recovery, tab-only audio, and WebM download.')
 } catch (error) {
   console.error('Popup state:', await popup?.locator('body').innerText().catch(() => 'unavailable'))
