@@ -1,0 +1,37 @@
+name: Extension audio test
+on:
+  push:
+    branches: [main, 'qa/automated-extension-audio']
+  pull_request:
+    paths: ['extension/**', 'web/src/**', 'web/test/extension-audio.mjs', '.github/workflows/extension-audio.yml']
+permissions:
+  contents: read
+jobs:
+  record-and-transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - working-directory: web
+        run: |
+          npm install --no-save --package-lock=false playwright@1.56.1
+          npx playwright install --with-deps chromium
+          node test/extension-audio.mjs
+      - name: Record an authorized Chromium tab with the native keyboard shortcut
+        working-directory: web
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xdotool
+          xvfb-run -a env NOTEPILOT_NATIVE_TAB_CAPTURE=1 node test/extension-audio.mjs
+      - name: Package and verify versioned extension
+        run: |
+          (cd extension && zip -q -r ../NotePilot-Chrome-v1.1.2.zip .)
+          unzip -p NotePilot-Chrome-v1.1.2.zip manifest.json | jq -e '.version == "1.1.2"'
+          unzip -p NotePilot-Chrome-v1.1.2.zip offscreen.js | grep -F "action:'recorder-state'"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NotePilot-Chrome-v1.1.2-candidate
+          path: NotePilot-Chrome-v1.1.2.zip

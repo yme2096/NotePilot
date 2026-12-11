@@ -1,10 +1,9 @@
-# Chrome extension setup
+# Install and use NotePilot for Chrome
 
-1. Extract `NotePilot-Chrome.zip`.
-2. Open `chrome://extensions` in Chrome 116 or later, enable Developer mode, and choose **Load unpacked**.
-3. Select the extracted folder containing `manifest.json`.
-4. On the tab you have permission to record, open NotePilot's popup, check consent, and choose **Start tab capture**.
-5. Reopen the popup and choose **Stop**. Use **Download WebM** to keep a standalone copy.
-6. Open NotePilot and use **New session → Upload media** to transcribe the saved file.
+1. Download the extension ZIP from the approved NotePilot release and unzip it.
+2. Open `chrome://extensions` in Chrome 116 or later. Enable **Developer mode**, choose **Load unpacked**, and select the folder containing `manifest.json`.
+3. Open [NotePilot](https://notepilot-yme2096.onrender.com) in a separate tab. On the source tab you have permission to record, open the extension, check consent, and select **Start tab capture**.
+4. For microphone mixing, select **Set up microphone** first and allow microphone access. Return to the source tab and enable **Include microphone** before starting.
+5. Reopen the extension popup and select **Stop**. Enter the exact NotePilot site origin and select **Send to NotePilot**. Use **Download WebM** to save a local copy or to import it manually using **New session → Upload media**.
 
-To include your microphone, open **Set up microphone** first, return to the capture tab, and enable **Include microphone**. To transfer directly after stopping, open the NotePilot workspace separately, enter its exact localhost or Render origin and choose **Send to NotePilot**. Keep the pending recording until import finishes. Browser shutdown can interrupt or clear the pending capture. Live recording and transfer are still pending verification.
+Formal Minutes of Meeting use source excerpts. Local AI drafts in other note formats are experimental and can omit or misstate details. Review transcripts and drafts against the recording before sharing them. Hindi and Telugu transcription are experimental. Keep a local copy of important recordings before closing the browser.

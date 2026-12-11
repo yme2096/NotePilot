@@ -1,0 +1,29 @@
+name: Release browser workflows
+on:
+  push:
+    branches: ['qa/automated-extension-audio', main]
+  pull_request:
+    paths: ['web/src/**', 'web/test/release-browser.mjs', '.github/workflows/release-browser.yml']
+permissions:
+  contents: read
+jobs:
+  browser-workflows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          curl -fsSL --retry 3 https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav -o /tmp/notepilot-release-test.wav
+          npm run build
+          python3 -m http.server 5173 --bind 127.0.0.1 --directory dist > /tmp/notepilot-vite.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:5173/ >/dev/null || { cat /tmp/notepilot-vite.log; exit 1; }
+          node test/release-browser.mjs /tmp/notepilot-release-test.wav

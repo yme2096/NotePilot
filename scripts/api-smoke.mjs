@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const origin = new URL(process.env.NOTEPILOT_ORIGIN ?? 'http://localhost:8080').origin
@@ -63,6 +64,8 @@ try {
   assert.deepEqual(await (await request('/recordings',{cookie:owner.cookie})).json(),[recording])
   assert.equal((await request(route,{method:'PUT',body:recording,cookie:owner.cookie,requestOrigin:'https://example.test'})).status,403)
 
+  assert.equal((await request(route,{method:'DELETE',cookie:owner.cookie})).status,204)
+  assert.deepEqual(await (await request('/recordings',{cookie:owner.cookie})).json(),[])
   const login = await request('/login',{method:'POST',body:owner.body})
   assert.equal(login.status,204)
   const freshCookie = sessionCookie(login)
@@ -70,6 +73,19 @@ try {
   const expiredCookie = owner.cookie
   owner.cookie = freshCookie
   assert.equal((await request('/account',{cookie:expiredCookie})).status,401)
+  if (process.env.NOTEPILOT_COMPOSE_EXPIRY === '1') {
+    assert.equal(origin,'http://localhost:8080','Expiry manipulation is limited to disposable Compose')
+    const expiring = await request('/login',{method:'POST',body:stranger.body})
+    assert.equal(expiring.status,204)
+    const cookie = sessionCookie(expiring)
+    const token = cookie.slice(cookie.indexOf('=')+1)
+    const digest = createHash('sha256').update(token).digest('hex')
+    const sql = "update account_session set expires_at = now() - interval '1 second' where token_hash = '" + digest + "'"
+    const affected = execFileSync('docker',['compose','exec','-T','db','psql','-U','notepilot','-d','notepilot','-v','ON_ERROR_STOP=1','-c',sql],{encoding:'utf8'})
+    assert.match(affected,/UPDATE 1/)
+    assert.equal((await request('/account',{cookie})).status,401)
+    console.log('PASS: expired session rejected by the backend.')
+  }
   console.log('PASS: home, health, registration, login, recording persistence, independent accounts, origin check and logout.')
 } finally {
   for (const account of accounts) {

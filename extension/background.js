@@ -48,6 +48,10 @@ async function transfer(url, target) {
 chrome.runtime.onMessage.addListener((message, sender, send) => {
   if (message.target !== 'background') return
   async function handle() {
+    if (message.action === 'recorder-state' && sender.url === chrome.runtime.getURL(offscreen)) {
+      await chrome.storage.session.set(message.state)
+      return {ok:true}
+    }
     if (message.action === 'start') {
       const contexts = await chrome.runtime.getContexts({contextTypes:['OFFSCREEN_DOCUMENT'],documentUrls:[chrome.runtime.getURL(offscreen)]})
       if (!contexts.length) await chrome.offscreen.createDocument({url:offscreen,reasons:['USER_MEDIA','BLOBS'],justification:'Record tab audio after the user presses Start'})
