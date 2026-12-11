@@ -6,4 +6,4 @@
 4. For microphone mixing, select **Set up microphone** first and allow microphone access. Return to the source tab and enable **Include microphone** before starting.
 5. Reopen the extension popup and select **Stop**. Enter the exact NotePilot site origin and select **Send to NotePilot**. Use **Download WebM** to save a local copy or to import it manually using **New session → Upload media**.
 
-Review transcripts and generated notes against the recording before sharing them. Hindi and Telugu transcription are experimental. Keep a local copy of important recordings before closing the browser.
+Formal Minutes of Meeting use source excerpts. Local AI drafts in other note formats are experimental and can omit or misstate details. Review transcripts and drafts against the recording before sharing them. Hindi and Telugu transcription are experimental. Keep a local copy of important recordings before closing the browser.

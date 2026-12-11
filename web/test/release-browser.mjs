@@ -101,14 +101,10 @@ try {
 
   await button('Notes').click()
   await page.getByLabel('Output').selectOption('Minutes of meeting')
-  page.once('dialog', dialog => dialog.accept())
-  await button('Draft with local AI').click()
-  await status.filter({hasText:/^AI draft ready/}).waitFor({timeout:240000})
-  const draft = await page.getByRole('textbox',{name:'Minutes of meeting',exact:true}).inputValue()
-  console.log('GENERATIVE MINUTES FIXTURE OUTPUT: ' + JSON.stringify(draft))
-  for (const fact of [/option blue/i,/mira/i,/friday/i,/monday/i]) assert.match(draft,fact)
-  assert.doesNotMatch(draft,/tuesday|wednesday|thursday|saturday|sunday/i)
-  console.log('PASS: generative minutes retain the evaluated decision, owner and deadlines.')
+  assert.equal(await button('Draft with local AI').count(),0)
+  const minutes = await page.getByRole('textbox',{name:'Minutes of meeting',exact:true}).inputValue()
+  for (const fact of fixture) assert.ok(minutes.includes(fact))
+  console.log('PASS: formal meeting minutes remain source-backed and cannot be replaced by a generative draft.')
 } catch (error) {
   console.error(await page.locator('body').innerText())
   throw error
