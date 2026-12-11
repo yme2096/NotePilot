@@ -63,6 +63,8 @@ try {
   assert.deepEqual(await (await request('/recordings',{cookie:owner.cookie})).json(),[recording])
   assert.equal((await request(route,{method:'PUT',body:recording,cookie:owner.cookie,requestOrigin:'https://example.test'})).status,403)
 
+  assert.equal((await request(route,{method:'DELETE',cookie:owner.cookie})).status,204)
+  assert.deepEqual(await (await request('/recordings',{cookie:owner.cookie})).json(),[])
   const login = await request('/login',{method:'POST',body:owner.body})
   assert.equal(login.status,204)
   const freshCookie = sessionCookie(login)

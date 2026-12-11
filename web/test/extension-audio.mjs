@@ -8,11 +8,12 @@ import { chromium } from 'playwright'
 const receiver = `<!doctype html><meta name="notepilot-bridge" content="1">
 <script>
 window.receivedAudio = null
+window.acceptAudio = true
 window.addEventListener('message', event => {
   if (event.source !== window || event.origin !== location.origin ||
       event.data?.source !== 'notepilot-extension' || !(event.data.blob instanceof Blob)) return
-  window.receivedAudio = event.data.blob
-  window.postMessage({source:'notepilot-web', id:event.data.id, accepted:true}, location.origin)
+  if (window.acceptAudio) window.receivedAudio = event.data.blob
+  window.postMessage({source:'notepilot-web', id:event.data.id, accepted:window.acceptAudio}, location.origin)
 })
 </script>`
 const temp = await mkdtemp(join(tmpdir(), 'notepilot-audio-'))
@@ -41,7 +42,7 @@ try {
   const background = await readFile(backgroundPath, 'utf8')
   const authorization = 'await chrome.tabCapture.getMediaStreamId()'
   assert.ok(background.includes(authorization))
-  await writeFile(backgroundPath, background.replace(authorization, "'ci-fixture-stream'"))
+  await writeFile(backgroundPath, background.replace(authorization, "'ci-fixture-stream'").replace('saveAs:true','saveAs:false'))
 
   const recorderPath = join(extension, 'offscreen.js')
   const recorder = await readFile(recorderPath, 'utf8')
@@ -81,18 +82,36 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
   const start = popup.getByRole('button', {name:'Start tab capture'})
   assert.equal(await start.isDisabled(), true)
   await popup.locator('#consent').check()
-  await popup.locator('#mic').check()
-  await start.click()
-  await popup.getByRole('status').filter({hasText:/^recording/}).waitFor()
-  // Allow the real MediaRecorder to accumulate samples before requesting its final data.
-  await popup.getByRole('status').filter({hasText:/^recording.*[2-9]s since start/}).waitFor()
-  await popup.getByRole('button', {name:'Stop', exact:true}).click()
-  await popup.getByText('Recording ready', {exact:true}).waitFor()
+  async function record(includeMicrophone) {
+    await popup.locator('#mic').setChecked(includeMicrophone)
+    await start.click()
+    await popup.getByRole('status').filter({hasText:/^recording/}).waitFor()
+    await popup.getByRole('button', {name:'Pause', exact:true}).click()
+    await popup.getByRole('status').filter({hasText:/^paused/}).waitFor()
+    await popup.getByRole('button', {name:'Resume', exact:true}).click()
+    await popup.getByRole('status').filter({hasText:/^recording.*[2-9]s since start/}).waitFor()
+    await popup.getByRole('button', {name:'Stop', exact:true}).click()
+    await popup.getByText('Recording ready', {exact:true}).waitFor()
+  }
+
+  const transfer = popup.getByRole('button', {name:'Send to NotePilot'})
+  await record(true)
+  const unopenedOrigin = await listen()
+  await popup.locator('#app').fill(unopenedOrigin)
+  await transfer.click()
+  await popup.getByText('Open your NotePilot workspace first.').waitFor()
+  assert.ok(await transfer.isVisible(), 'missing destination must preserve the recording')
   await popup.locator('#app').fill(receiverOrigin)
-  await popup.getByRole('button', {name:'Send to NotePilot'}).click()
+  await destination.evaluate(() => { window.acceptAudio = false })
+  await transfer.click()
+  await popup.getByText('NotePilot is busy or the workspace did not respond.').waitFor()
+  assert.ok(await transfer.isVisible(), 'busy destination must preserve the recording')
+  await destination.evaluate(() => { window.acceptAudio = true })
+  await transfer.click()
   await popup.getByText('Sent to NotePilot.', {exact:false}).waitFor()
   await destination.waitForFunction(() => window.receivedAudio?.size > 0)
   assert.equal(await decoy.evaluate(() => window.receivedAudio), null)
+  async function measure() {
   const audio = await destination.evaluate(async () => {
     const context = new AudioContext()
     try {
@@ -114,9 +133,34 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
       await context.close()
     }
   })
+  return audio
+  }
+  const audio = await measure()
   assert.ok(audio.duration >= 1, JSON.stringify(audio))
   assert.ok(audio.tab > 0.025 && audio.microphone > 0.025, JSON.stringify(audio))
   console.log('PASS: consent, MediaRecorder, two-source mixing, and direct transfer to the exact localhost origin.', audio)
+  popup.once('dialog', dialog => dialog.accept())
+  await popup.getByRole('button', {name:'Discard', exact:true}).click()
+  await start.waitFor()
+  await record(false)
+  await destination.evaluate(() => { window.receivedAudio = null })
+  await transfer.click()
+  await popup.getByText('Sent to NotePilot.', {exact:false}).waitFor()
+  const tabOnly = await measure()
+  assert.ok(tabOnly.tab > 0.025 && tabOnly.microphone < 0.01, JSON.stringify(tabOnly))
+  await popup.getByRole('button', {name:'Download WebM'}).click()
+  await start.waitFor()
+  const download = await worker.evaluate(async () => {
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const [item] = await chrome.downloads.search({limit:1,orderBy:['-startTime']})
+      if (item?.state === 'complete') return {filename:item.filename,bytes:item.fileSize}
+      await new Promise(resolve => setTimeout(resolve, 200))
+    }
+    return null
+  })
+  assert.match(download?.filename ?? '', /NotePilot-tab-.*\.webm$/)
+  assert.ok(download?.bytes > 0)
+  console.log('PASS: pause/resume, missing and busy destination recovery, tab-only audio, and WebM download.')
 } catch (error) {
   console.error('Popup state:', await popup?.locator('body').innerText().catch(() => 'unavailable'))
   throw error
