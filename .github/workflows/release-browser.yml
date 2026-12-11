@@ -23,7 +23,7 @@ jobs:
       - run: |
           curl -fsSL --retry 3 https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav -o /tmp/notepilot-release-test.wav
           npm run build
-          npm run preview -- --host 127.0.0.1 --port 5173 > /tmp/notepilot-vite.log 2>&1 &
+          python3 -m http.server 5173 --bind 127.0.0.1 --directory dist > /tmp/notepilot-vite.log 2>&1 &
           trap 'kill $! 2>/dev/null || true' EXIT
-          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:5173/ >/dev/null
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:5173/ >/dev/null || { cat /tmp/notepilot-vite.log; exit 1; }
           node test/release-browser.mjs /tmp/notepilot-release-test.wav
