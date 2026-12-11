@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 
+const nativeCapture = process.env.NOTEPILOT_NATIVE_TAB_CAPTURE === '1'
 const receiver = `<!doctype html><meta name="notepilot-bridge" content="1">
 <script>
 window.receivedAudio = null
@@ -36,13 +38,27 @@ try {
   await cp(new URL('../../extension/', import.meta.url), extension, { recursive:true })
   const manifestPath = join(extension, 'manifest.json')
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+  if (nativeCapture) {
+    manifest.commands = {_execute_action:{suggested_key:{default:'Alt+Shift+7'}}}
+    const popupPath = join(extension,'popup.js')
+    const popupSource = await readFile(popupPath,'utf8')
+    await writeFile(popupPath,popupSource + `
+      chrome.storage.session.get('fixtureNativeStart').then(async ({fixtureNativeStart}) => {
+        if (!fixtureNativeStart) return
+        await chrome.storage.session.remove('fixtureNativeStart')
+        element('consent').checked = true
+        await refresh()
+        element('start').click()
+      })
+    `)
+  }
   manifest.host_permissions = ['http://localhost/*']
   await writeFile(manifestPath, JSON.stringify(manifest))
   const backgroundPath = join(extension, 'background.js')
   const background = await readFile(backgroundPath, 'utf8')
   const authorization = 'await chrome.tabCapture.getMediaStreamId()'
   assert.ok(background.includes(authorization))
-  await writeFile(backgroundPath, background.replace(authorization, "'ci-fixture-stream'").replace('saveAs:true','saveAs:false'))
+  await writeFile(backgroundPath, (nativeCapture ? background : background.replace(authorization, "'ci-fixture-stream'")).replace('saveAs:true','saveAs:false'))
 
   const recorderPath = join(extension, 'offscreen.js')
   const recorder = await readFile(recorderPath, 'utf8')
@@ -60,17 +76,18 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
   return destination.stream
 }
 `
-  await writeFile(recorderPath, sources + recorder)
+  if (!nativeCapture) await writeFile(recorderPath, sources + recorder)
 
   const decoyOrigin = await listen()
   const receiverOrigin = await listen()
   browser = await chromium.launchPersistentContext(join(temp, 'profile'), {
-    channel:'chromium', args:[
+    channel:'chromium', headless:!nativeCapture, args:[
       '--disable-extensions-except=' + extension, '--load-extension=' + extension,
       '--autoplay-policy=no-user-gesture-required'
     ]
   })
   const worker = browser.serviceWorkers()[0] ?? await browser.waitForEvent('serviceworker', {timeout:15000})
+  const sourceTab = await browser.newPage()
   const decoy = await browser.newPage()
   await decoy.goto(decoyOrigin)
   const destination = await browser.newPage()
@@ -82,9 +99,24 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
   const start = popup.getByRole('button', {name:'Start tab capture'})
   assert.equal(await start.isDisabled(), true)
   await popup.locator('#consent').check()
+  if (nativeCapture) {
+    await sourceTab.goto(decoyOrigin + '/authorized-audio-source')
+    await sourceTab.evaluate(async () => {
+      const context = new AudioContext()
+      const tone = context.createOscillator()
+      tone.frequency.value = 440
+      tone.connect(context.destination)
+      tone.start()
+      await context.resume()
+    })
+  }
   async function record(includeMicrophone) {
     await popup.locator('#mic').setChecked(includeMicrophone)
-    await start.click()
+    if (nativeCapture) {
+      await worker.evaluate(() => chrome.storage.session.set({fixtureNativeStart:true}))
+      await sourceTab.bringToFront()
+      execFileSync('xdotool',['search','--onlyvisible','--class','chromium','windowfocus','--sync','key','alt+shift+7'])
+    } else await start.click()
     await popup.getByRole('status').filter({hasText:/^recording/}).waitFor()
     await popup.getByRole('button', {name:'Pause', exact:true}).click()
     await popup.getByRole('status').filter({hasText:/^paused/}).waitFor()
@@ -95,7 +127,7 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
   }
 
   const transfer = popup.getByRole('button', {name:'Send to NotePilot'})
-  await record(true)
+  await record(!nativeCapture)
   const unopenedOrigin = await listen()
   await popup.locator('#app').fill(unopenedOrigin)
   await transfer.click()
@@ -137,7 +169,10 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
   }
   const audio = await measure()
   assert.ok(audio.duration >= 1, JSON.stringify(audio))
-  assert.ok(audio.tab > 0.025 && audio.microphone > 0.025, JSON.stringify(audio))
+  assert.ok(audio.tab > 0.025 && (nativeCapture ? audio.microphone < 0.01 : audio.microphone > 0.025), JSON.stringify(audio))
+  if (nativeCapture) {
+    console.log('PASS: Chrome authorized a tab through its extension shortcut and transferred captured tab audio.', audio)
+  } else {
   console.log('PASS: consent, MediaRecorder, two-source mixing, and direct transfer to the exact localhost origin.', audio)
   popup.once('dialog', dialog => dialog.accept())
   await popup.getByRole('button', {name:'Discard', exact:true}).click()
@@ -163,6 +198,7 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
   assert.ok(downloadedWebm.length > 4)
   assert.equal(downloadedWebm.subarray(0,4).toString('hex'),'1a45dfa3','Expected a WebM container header')
   console.log('PASS: pause/resume, missing and busy destination recovery, tab-only audio, and WebM download.')
+  }
 } catch (error) {
   console.error('Popup state:', await popup?.locator('body').innerText().catch(() => 'unavailable'))
   throw error
