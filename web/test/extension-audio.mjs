@@ -137,9 +137,18 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
   await record(!nativeCapture)
   if (liveTransfer) {
     const production = await browser.newPage()
-    await production.goto(productionOrigin, {timeout:90000})
-    await production.getByRole('button', {name:'New session',exact:true}).first().waitFor()
+    let response
+    for (let attempt = 0; attempt < 4; attempt++) {
+      response = await production.goto(productionOrigin, {timeout:45000})
+      if (response?.ok() && await production.locator('meta[name="notepilot-bridge"]').count()) break
+      await new Promise(resolve => setTimeout(resolve, 5000))
+    }
+    console.log('Production response:', response?.status(), production.url(), await production.title(),
+      (await production.locator('body').innerText()).slice(0, 350))
+    assert.ok(response?.ok(), 'Production homepage must return a successful status')
+    assert.equal(new URL(production.url()).origin, productionOrigin)
     await production.locator('meta[name="notepilot-bridge"]').waitFor({state:'attached'})
+    await production.locator('button.new:enabled').waitFor({state:'attached'})
     await production.evaluate(() => {
       window.addEventListener('message', event => {
         if (event.source === window && event.origin === location.origin &&
@@ -151,6 +160,7 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
     await transfer.click()
     await popup.getByText('Sent to NotePilot.', {exact:false}).waitFor()
     await production.waitForFunction(() => Boolean(window.notePilotAcceptedImport))
+    await production.locator('audio[src^="blob:"]').waitFor({state:'attached'})
     assert.ok(await popup.getByRole('button', {name:'Download WebM'}).isVisible())
     console.log('PASS: the deployed NotePilot workspace acknowledged the captured recording at the default HTTPS destination.')
   } else {
