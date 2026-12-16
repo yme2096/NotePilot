@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { chromium } from 'playwright'
 
 const nativeCapture = process.env.NOTEPILOT_NATIVE_TAB_CAPTURE === '1'
+const liveTransfer = process.env.NOTEPILOT_LIVE_TRANSFER === '1'
+const productionOrigin = 'https://notepilot-yme2096.onrender.com'
 const receiver = `<!doctype html><meta name="notepilot-bridge" content="1">
 <script>
 window.receivedAudio = null
@@ -52,7 +54,7 @@ try {
       })
     `)
   }
-  manifest.host_permissions = ['http://localhost/*']
+  manifest.host_permissions.push('http://localhost/*')
   await writeFile(manifestPath, JSON.stringify(manifest))
   const backgroundPath = join(extension, 'background.js')
   const background = await readFile(backgroundPath, 'utf8')
@@ -96,6 +98,11 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
   popup.setDefaultTimeout(15000)
   await popup.goto(new URL('popup.html', worker.url()).href)
 
+  assert.equal(await popup.locator('#app').inputValue(), productionOrigin)
+  await popup.evaluate(() => chrome.storage.local.set({app:'http://localhost:8080'}))
+  await popup.reload()
+  assert.equal(await popup.locator('#app').inputValue(), productionOrigin)
+
   const start = popup.getByRole('button', {name:'Start tab capture'})
   assert.equal(await start.isDisabled(), true)
   await popup.locator('#consent').check()
@@ -128,6 +135,25 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
 
   const transfer = popup.getByRole('button', {name:'Send to NotePilot'})
   await record(!nativeCapture)
+  if (liveTransfer) {
+    const production = await browser.newPage()
+    await production.goto(productionOrigin, {timeout:90000})
+    await production.getByRole('button', {name:'New session',exact:true}).first().waitFor()
+    await production.locator('meta[name="notepilot-bridge"]').waitFor({state:'attached'})
+    await production.evaluate(() => {
+      window.addEventListener('message', event => {
+        if (event.source === window && event.origin === location.origin &&
+            event.data?.source === 'notepilot-web' && event.data.accepted === true) {
+          window.notePilotAcceptedImport = event.data.id
+        }
+      })
+    })
+    await transfer.click()
+    await popup.getByText('Sent to NotePilot.', {exact:false}).waitFor()
+    await production.waitForFunction(() => Boolean(window.notePilotAcceptedImport))
+    assert.ok(await popup.getByRole('button', {name:'Download WebM'}).isVisible())
+    console.log('PASS: the deployed NotePilot workspace acknowledged the captured recording at the default HTTPS destination.')
+  } else {
   const unopenedOrigin = await listen()
   await popup.locator('#app').fill(unopenedOrigin)
   await transfer.click()
@@ -198,6 +224,7 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
   assert.ok(downloadedWebm.length > 4)
   assert.equal(downloadedWebm.subarray(0,4).toString('hex'),'1a45dfa3','Expected a WebM container header')
   console.log('PASS: pause/resume, missing and busy destination recovery, tab-only audio, and WebM download.')
+  }
   }
 } catch (error) {
   console.error('Popup state:', await popup?.locator('body').innerText().catch(() => 'unavailable'))

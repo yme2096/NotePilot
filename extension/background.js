@@ -5,13 +5,20 @@ async function transfer(url, target) {
   const pattern = origin.replace(/:\d+$/, '') + '/*'
   if (!await chrome.permissions.contains({origins:[pattern]})) throw new Error('Allow access to your NotePilot site first.')
   const tabs = await chrome.tabs.query({url:pattern})
-  const tab = tabs.find(candidate => candidate.url && new URL(candidate.url).origin === origin)
-  if (!tab?.id) throw new Error('Open your NotePilot workspace first.')
-  const endpoint = {tabId:tab.id}
-  const [{result:ready}] = await chrome.scripting.executeScript({target:endpoint, func:() =>
-    Boolean(document.querySelector('meta[name="notepilot-bridge"]'))
-  })
-  if (!ready) throw new Error('The selected tab does not have the NotePilot import bridge.')
+  const matchingTabs = tabs.filter(tab => Number.isInteger(tab.id) && tab.url && new URL(tab.url).origin === origin)
+  if (!matchingTabs.length) throw new Error('Open your NotePilot workspace first.')
+  let endpoint
+  for (const tab of matchingTabs.sort((a,b) => Number(b.active) - Number(a.active))) {
+    const target = {tabId:tab.id}
+    const results = await chrome.scripting.executeScript({target,args:[origin],func:expected =>
+      location.origin === expected && Boolean(document.querySelector('meta[name="notepilot-bridge"]'))
+    }).catch(() => [])
+    if (results[0]?.result) {
+      endpoint = target
+      break
+    }
+  }
+  if (!endpoint) throw new Error('The selected tab does not have the NotePilot import bridge.')
   const blob = await (await fetch(url)).blob()
   const id = crypto.randomUUID()
   try {

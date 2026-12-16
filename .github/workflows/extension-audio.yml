@@ -28,10 +28,14 @@ jobs:
           xvfb-run -a env NOTEPILOT_NATIVE_TAB_CAPTURE=1 node test/extension-audio.mjs
       - name: Package and verify versioned extension
         run: |
-          (cd extension && zip -q -r ../NotePilot-Chrome-v1.1.2.zip .)
-          unzip -p NotePilot-Chrome-v1.1.2.zip manifest.json | jq -e '.version == "1.1.2"'
-          unzip -p NotePilot-Chrome-v1.1.2.zip offscreen.js | grep -F "action:'recorder-state'"
+          (cd extension && zip -q -r ../NotePilot-Chrome-v1.1.3.zip .)
+          unzip -p NotePilot-Chrome-v1.1.3.zip manifest.json | jq -e '.version == "1.1.3"'
+          unzip -p NotePilot-Chrome-v1.1.3.zip offscreen.js | grep -F "action:'recorder-state'"
       - uses: actions/upload-artifact@v4
         with:
-          name: NotePilot-Chrome-v1.1.2-candidate
-          path: NotePilot-Chrome-v1.1.2.zip
+          name: NotePilot-Chrome-v1.1.3-candidate
+          path: NotePilot-Chrome-v1.1.3.zip
+
+      - name: Verify extension transfer to deployed NotePilot
+        working-directory: web
+        run: NOTEPILOT_LIVE_TRANSFER=1 node test/extension-audio.mjs
