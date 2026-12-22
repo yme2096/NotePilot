@@ -68,7 +68,7 @@ jobs:
             await page.getByText(/^Local AI draft ready\./).waitFor({ timeout: 240000 })
             const aiText = await page.getByRole('textbox', { name: 'Detailed notes' }).inputValue()
             assert.match(aiText,/country/i,'AI notes must preserve the speech topic')
-            assert.match(aiText,/\\[00:/,'AI notes must cite timestamps')
+            assert.match(aiText,/\[00:/,'AI notes must cite timestamps')
             await page.getByLabel('Export format').selectOption('Markdown')
             const downloaded = page.waitForEvent('download')
             await page.getByRole('button', {name:'Export', exact:true}).click()
