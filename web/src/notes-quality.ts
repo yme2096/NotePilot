@@ -7,7 +7,7 @@ export function extractDraft(result: unknown): string {
   const raw=typeof value==='string'?value:message?.role==='assistant'?message.content:''
   if(typeof raw!=='string') throw new Error('Local AI returned an invalid draft.')
   const text=raw.trim()
-  if(!text || !/\p{L}/u.test(text) || /<\|(?:im_start|im_end|endoftext)\|>|TRANSCRIPT EVIDENCE:|^\s*(?:user|system):/i.test(text) ||
+  if(!text || !/\p{L}/u.test(text) || /\[(?:insert|list|timestamp|placeholder)\b[^\]]*\]/i.test(text) || /(?:^|\n)[\s*-]*(?:\d+[.)]?|\*\*)\s*$/.test(text) || /<\|(?:im_start|im_end|endoftext)\|>|TRANSCRIPT EVIDENCE:|^\s*(?:user|system):/i.test(text) ||
      /^(?:not specified|n\/a|none|no (?:information|content)(?: available)?)\.?$/i.test(text)) {
     throw new Error('Local AI returned no usable notes. Previous notes and the original transcript are preserved.')
   }
@@ -35,6 +35,10 @@ export function noteInstructions(mode:string, focus='', length='Medium') {
 export function validateDraftFacts(draft:string, source:string) {
   const normalize=(s:string)=>s.replace(/\[\d{2}:\d{2}:\d{2}\]/g,'').toLowerCase()
   const body=normalize(draft), evidence=normalize(source)
+  const stamp=/\[\d{2}:\d{2}:\d{2}\]/g
+  const sourceTimes=new Set(source.match(stamp)??[])
+  if((draft.match(stamp)??[]).some(t=>!sourceTimes.has(t)))
+    throw new Error('Local AI introduced a timestamp not present in the source. Draft rejected.')
   const weekday=/\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/g
   const sourceDays=new Set(evidence.match(weekday)??[])
   if((body.match(weekday)??[]).some(day=>!sourceDays.has(day)))

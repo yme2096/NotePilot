@@ -28,3 +28,9 @@ test('rejects the measured fabricated deadline and budget contradiction',()=>{
  assert.throws(()=>validateDraftFacts('The test will take 10 days.',source),/quantity/)
  assert.equal(validateDraftFacts('Jay will compare audio by Friday.',source),'Jay will compare audio by Friday.')
 })
+
+test('real-model placeholders and truncated list markers cannot be a completed draft',()=>{
+ for(const value of ['**Date:** [Insert Date]','**Attendees:** [List attendees]','Notes about a meeting.\n1','Notes about a meeting.\n- **'])
+  assert.throws(()=>extractDraft([{generated_text:value}]))
+ assert.throws(()=>validateDraftFacts('Meeting discussed [00:02:30]','[00:00:16] Actual discussion.'),/timestamp/)
+})

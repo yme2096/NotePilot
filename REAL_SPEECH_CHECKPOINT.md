@@ -89,3 +89,15 @@ CI and local browser runtime remain blocked, not passed. CI now aggregates
 speech-quality failures and requires measured thresholds rather than only logging
 them; the synthetic repeated-clip timing test accepts an expected review warning
 but still checks preserved timestamps and markers.
+
+### Follow-up notes model experiment
+A serial retry of Qwen2.5-1.5B-Instruct q4 completed one controlled Minutes of
+Meeting draft in 17.88 s with sampled RSS 4,996 MB, but fabricated an action
+to consider a paid API budget, omitted the stated owner and truncated the
+final list. It is not selected either. With the new mode-specific prompts,
+0.5B still invented three attendees and executive roles and a cloud-platform
+history on the authored transcript. The action-item draft was rejected by the
+new unsupported-weekday guard. Additional placeholder, truncated-list and
+unsupported-timestamp safeguards now reject some of those real failure patterns.
+These checks cannot certify factuality or prevent every invented person.
+28 available local tests and the frontend build passed after this change.
