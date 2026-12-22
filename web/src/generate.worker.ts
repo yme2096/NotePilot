@@ -21,8 +21,8 @@ async function load() {
   if(!generator) {
     self.postMessage({status:'Downloading free browser-local Qwen2.5 0.5B instruction model (one-time download)…'})
     generator=await buildPipeline('text-generation',modelId,{device:'wasm',dtype:'q4',
-      progress_callback: info => {
-        if(info.status==='progress')self.postMessage({status:'Downloading local notes model · '+Math.round(info.progress)+'%'})
+      progress_callback: (info: {status:string;progress?:number}) => {
+        if(info.status==='progress')self.postMessage({status:'Downloading local notes model · '+Math.round(info.progress ?? 0)+'%'})
       }})
   }
   return generator
