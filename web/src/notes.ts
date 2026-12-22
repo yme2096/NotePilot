@@ -18,9 +18,9 @@ export function generate(entry: Entry, mode: Mode, focus = '', length = 'Medium'
   const select = (pattern: RegExp) => source.filter(s => pattern.test(s.text)).map(s => '- ' + cite(s)).join('\n') || 'Not specified'
   const headings: string[] = ['# ' + entry.title]
   if (mode === 'Minutes of meeting') headings.push('Session created: ' + entry.created.slice(0,10), 'Meeting date: Not specified', 'Duration: ' + (entry.duration ? clock(entry.duration) : 'Not specified'), 'Participants: ' + ([...new Set(source.flatMap(s => s.speaker ? [s.speaker] : []))].join(', ') || 'Not specified'), '## Agenda\n' + select(/\bagenda\b/i), '## Decisions\n' + select(/\b(decided|approved|agreed|resolved)\b/i), '## Possible action items\n' + select(/\b(will|assigned|must|deadline|due date|follow.up)\b/i), '## Risks and open issues\n' + select(/\b(risk|blocker|unresolved|pending)\b/i), '## Next meeting\n' + select(/\bnext meeting\b/i))
-  if (mode === 'Action items') headings.push('## Proposed tasks from the transcript\\n' + select(/\\b(will|should|must|assigned|task|due|by Friday|by Monday|follow up)\\b/i))
-  if (mode === 'Questions and answers') headings.push('## Questions and answers mentioned\\n' + select(/\\?|\\b(asked|answered|question)\\b/i))
-  if (mode === 'Revision notes') headings.push('## Key definitions and review points\\n' + select(/\\b(means|defined|important|remember|for example|because)\\b/i))
+  if (mode === 'Action items') headings.push('## Proposed tasks from the transcript\n' + select(/\b(will|should|must|assigned|task|due|by Friday|by Monday|follow up)\b/i))
+  if (mode === 'Questions and answers') headings.push('## Questions and answers mentioned\n' + select(/\?|\b(asked|answered|question)\b/i))
+  if (mode === 'Revision notes') headings.push('## Key definitions and review points\n' + select(/\b(means|defined|important|remember|for example|because)\b/i))
   if (mode === 'Lecture notes') headings.push('## Definitions and examples\n' + select(/\b(means|defined as|for example|formula)\b/i))
   const limits: Record<string,number> = {'Very short':3,Short:6,Medium:12,Detailed:24,Comprehensive:source.length}
   const count = mode === 'Quick summary' ? 4 : mode === 'Detailed summary' ? 12 : mode === 'Custom notes' ? limits[length] : source.length
