@@ -1,7 +1,7 @@
 export type Segment = { start: number; end: number; text: string; speaker?: string }
 export const modes = ['Detailed notes', 'Quick summary', 'Detailed summary', 'Minutes of meeting', 'Lecture notes', 'Video notes', 'Revision notes', 'Action items', 'Questions and answers', 'Custom notes'] as const
 export type Mode = typeof modes[number]
-export type Entry = { id: string; title: string; created: string; duration: number; segments: Segment[]; outputs: Partial<Record<Mode,string>>; favorite: boolean; deleted: boolean; tags?: string }
+export type Entry = { id: string; title: string; created: string; duration: number; segments: Segment[]; outputs: Partial<Record<Mode,string>>; favorite: boolean; deleted: boolean; tags?: string; transcriptionIssue?: string }
 export function clock(seconds: number) {
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, Math.floor(seconds) % 60].map(v => String(v).padStart(2,'0')).join(':')
 }

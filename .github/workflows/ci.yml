@@ -55,15 +55,29 @@ jobs:
           const browser = await chromium.launch()
           const page = await browser.newPage()
           page.on('pageerror', error => console.error(error.message))
+          const qualityFailures=[]
           try {
             await page.goto('http://localhost:8080')
+            await page.getByRole('button',{name:'New session',exact:true}).first().click()
+            await page.getByRole('button',{name:'Paste transcript',exact:true}).click()
+            await page.getByRole('textbox',{name:'Transcript',exact:true}).fill(Array(4).fill("I don't know if I can do anything else.").join('\n'))
+            await page.getByRole('button',{name:'Create session',exact:true}).click()
+            await page.getByRole('alert').getByText('Transcript quality warning.').waitFor()
+            await page.getByRole('button',{name:'Notes',exact:true}).click()
+            assert.equal(await page.getByRole('button',{name:'Generate AI notes (local)'}).isDisabled(),true)
+            assert.equal(await page.getByRole('button',{name:'Generate source excerpts'}).isDisabled(),true)
+            console.log('PASS: repeated false transcription cannot generate notes.')
             await page.getByRole('button', { name: 'New session', exact: true }).first().click()
             await page.getByRole('button', { name: 'Upload media', exact: true }).click()
             await page.getByLabel('Language').selectOption('english')
             await page.locator('input[type=file]').setInputFiles('/tmp/notepilot-test.wav')
             await page.getByText('Transcript ready.', { exact: true }).waitFor({ timeout: 240000 })
             const segments = await page.getByRole('textbox', { name: /^Transcript segment/ }).evaluateAll(items => items.map(item => item.value))
-            assert.match(segments.join(' '), /country/i)
+            const jfkReference='And so my fellow Americans ask not what your country can do for you ask what you can do for your country'
+            const jfkWER=wordErrorRate(jfkReference,segments.join(' '))
+            console.log('JFK WER:',(jfkWER*100).toFixed(1)+'%')
+            assert.ok(jfkWER<=.15,'JFK WER exceeds 15%')
+            try {
             await page.getByRole('button', { name: 'Notes', exact: true }).click()
             await page.getByRole('button', { name: 'Generate AI notes (local)' }).click()
             await page.getByText(/^Local AI draft ready\./).waitFor({ timeout: 240000 })
@@ -78,17 +92,24 @@ jobs:
             assert.ok((await readFile(await exportFile.path(),'utf8')).trim().length > 10)
             console.log('PASS: Markdown export downloads and contains notes.')
             console.log('PASS: real browser Whisper transcript and local AI notes using public-domain speech.')
-            async function transcribe(path, language, englishModel = 'tiny') {
+            } catch(error) {
+              qualityFailures.push('Notes: '+error.message)
+              const cancel=page.getByRole('button',{name:'Cancel',exact:true})
+              if(await cancel.isVisible()) await cancel.click()
+              console.error('Notes gate failed; continuing independent speech benchmarks.',error.message)
+            }
+            async function transcribe(path, language, englishModel = 'tiny', syntheticRepeat=false) {
               await page.getByRole('button', {name:'New session', exact:true}).first().click()
               await page.getByRole('button', {name:'Upload media', exact:true}).click()
               await page.getByLabel('Language').selectOption(language)
               if (language !== 'english') await page.getByLabel('Whisper model').selectOption('small')
               else await page.getByLabel('Whisper model').selectOption(englishModel)
               await page.locator('input[type=file]').setInputFiles(path)
-              await page.getByText('Transcript ready.', {exact:true}).waitFor({timeout:720000})
+              await page.getByText(/^(Transcript ready\.|Transcript needs review:)/).waitFor({timeout:720000})
+              if(!syntheticRepeat && await page.getByText(/^Transcript needs review:/).isVisible()) qualityFailures.push('Review required: '+path)
               return page.getByRole('textbox', {name:/^Transcript segment/}).evaluateAll(items => items.map(item => item.value).join(' '))
             }
-            await transcribe('/tmp/notepilot-hour.wav', 'english')
+            await transcribe('/tmp/notepilot-hour.wav', 'english','tiny',true)
             const timed = await page.locator('.segment').evaluateAll(rows => rows.map(row => ({
               time:row.querySelector('button')?.textContent?.trim(),
               text:row.querySelector('textarea')?.value
@@ -115,10 +136,11 @@ jobs:
               }
               const mean = scores.reduce((sum,score)=>sum+score,0)/scores.length
               const meanCer = cers.reduce((sum,score)=>sum+score,0)/cers.length
+              if(mean>(language==='english'?15:25)) qualityFailures.push(language+' WER '+mean.toFixed(1)+'% exceeds the release threshold')
               console.log('EVALUATED '+language+' '+scores.length+' FLEURS clips: mean per-clip WER '+mean.toFixed(1)+'%, CER '+meanCer.toFixed(1)+'%, clips '+scores.map(score=>score.toFixed(1)+'%').join(', '))
             }
             for (const minutes of [30,60]) {
-              await transcribe('/tmp/notepilot-continuous-'+minutes+'.ogg','english')
+              await transcribe('/tmp/notepilot-continuous-'+minutes+'.ogg','english','tiny',true)
               const markers = await page.locator('.segment').evaluateAll(rows => rows.flatMap(row => {
                 const clock = row.querySelector('button')?.textContent?.trim().split(':').map(Number)
                 const text = row.querySelector('textarea')?.value ?? ''
@@ -131,6 +153,7 @@ jobs:
               assert.equal(windows.size,windowCount)
               assert.equal(new Set(markers).size,markers.length,'Duplicate marker timestamps')
             }
+            assert.deepEqual(qualityFailures,[],'Quality acceptance gates failed')
           } catch (error) {
             console.error(await page.locator('body').innerText())
             throw error

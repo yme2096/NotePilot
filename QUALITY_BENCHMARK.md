@@ -28,3 +28,9 @@ Proposed release targets (NOT measured achievements):
 
 ## Stop conditions and limitations
 **Do not deploy** changes to the production Render service or merge existing draft PR #1 while the real-audio quality gate remains unsatisfied. Current Render auto-deploys **main**; review branch pushes do not change production. Preserve existing Neon database. A written user recording is necessary to isolate the specific failure. A green extension test proves audio transfer, not transcript content quality. Local Qwen drafting is **experimental** until meaningful real-transcript notes are measured. Silent audio and repeat detection are heuristics, not perfect VAD or speech recognition guarantees.
+
+## Follow-up evidence
+The uploaded 15.06-second recording was processed locally and is not part of this
+repository. See REAL_SPEECH_CHECKPOINT.md for the CPU model comparison, real
+failure evidence, and remaining acceptance gates. The WER/CER release targets
+remain unchanged; do not interpret detected language or nonempty notes as accuracy.

@@ -33,3 +33,10 @@ The user's demonstrated speech was incorrectly output as the sentence "I don't k
 See QUALITY_BENCHMARK.md for measured-vs-target distinctions.
 
 **Current monetary expenditure via this repair workflow: ₹0.**
+
+## Follow-up: real recording supplied
+A 15.06-second WEBA recording is now available privately, and FFmpeg decoding and
+real local model comparisons were performed. All tested transcription paths failed
+to reproduce the expected topic. The verified spoken-word reference is still
+missing. See REAL_SPEECH_CHECKPOINT.md for measured evidence and blockers.
+Production remains unchanged and PR #2 must remain draft.
