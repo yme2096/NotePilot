@@ -1,6 +1,6 @@
 export const sampleRate = 16000
-const windowSamples = sampleRate * 120
-const overlapSamples = sampleRate * 5
+const windowSamples = sampleRate * 28
+const overlapSamples = sampleRate * 2
 
 export function* transcriptionWindows(samples: number) {
   for (let start = 0; start < samples; start += windowSamples) {

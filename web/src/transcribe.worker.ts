@@ -41,7 +41,7 @@ self.onmessage = async ({data}: MessageEvent<{audio:Float32Array;model:string;la
       }
       activeWindows++
       const result = await recognizer(samples, {
-        return_timestamps:true, chunk_length_s:28, stride_length_s:4,
+        return_timestamps:true, chunk_length_s:28, stride_length_s:2,
         task:'transcribe',
         ...(language ? {language} : {})
       })
