@@ -51,6 +51,7 @@ jobs:
           import { readFile, writeFile } from 'node:fs/promises'
           import assert from 'node:assert/strict'
           import { chromium } from 'playwright'
+          import { wordErrorRate, characterErrorRate } from './src/quality-metrics.ts'
           const browser = await chromium.launch()
           const page = await browser.newPage()
           page.on('pageerror', error => console.error(error.message))
@@ -77,12 +78,12 @@ jobs:
             assert.ok((await readFile(await exportFile.path(),'utf8')).trim().length > 10)
             console.log('PASS: Markdown export downloads and contains notes.')
             console.log('PASS: real browser Whisper transcript and local AI notes using public-domain speech.')
-            async function transcribe(path, language) {
+            async function transcribe(path, language, englishModel = 'tiny') {
               await page.getByRole('button', {name:'New session', exact:true}).first().click()
               await page.getByRole('button', {name:'Upload media', exact:true}).click()
               await page.getByLabel('Language').selectOption(language)
               if (language !== 'english') await page.getByLabel('Whisper model').selectOption('small')
-              else await page.getByLabel('Whisper model').selectOption('tiny')
+              else await page.getByLabel('Whisper model').selectOption(englishModel)
               await page.locator('input[type=file]').setInputFiles(path)
               await page.getByText('Transcript ready.', {exact:true}).waitFor({timeout:720000})
               return page.getByRole('textbox', {name:/^Transcript segment/}).evaluateAll(items => items.map(item => item.value).join(' '))
@@ -97,33 +98,24 @@ jobs:
                 'Expected a speech marker around ' + interval)
             }
             console.log('PASS: 60-minute upload preserved speech near the start, midpoint and end.')
-            function wordErrorRate(reference, hypothesis) {
-              const words = value => (value.normalize('NFC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [])
-              const expected = words(reference), actual = words(hypothesis)
-              let previous = Array.from({length:actual.length + 1}, (_,index)=>index)
-              for (const [i, word] of expected.entries()) {
-                const row = [i+1]
-                for (const [j, candidate] of actual.entries())
-                  row.push(Math.min(row[j]+1, previous[j+1]+1, previous[j]+Number(word!==candidate)))
-                previous = row
-              }
-              return previous[actual.length] / Math.max(1,expected.length)
-            }
             for (const [config, language] of [['en_us','english'],['hi_in','hindi'],['te_in','telugu']]) {
               const response = await fetch('https://datasets-server.huggingface.co/first-rows?dataset=google%2Ffleurs&config='+config+'&split=validation',{signal:AbortSignal.timeout(30000)})
               if (!response.ok) throw new Error(language + ' reference dataset HTTP ' + response.status)
               const rows = (await response.json()).rows.slice(0,3)
               assert.equal(rows.length,3)
-              const scores = []
+              const scores = [], cers = []
               for (const {row_idx: index,row} of rows) {
                 const audio = await fetch(row.audio[0].src,{signal:AbortSignal.timeout(30000)})
                 if (!audio.ok) throw new Error(language + ' reference audio HTTP ' + audio.status)
                 const path = '/tmp/notepilot-'+config+'-'+index+'.wav'
                 await writeFile(path,Buffer.from(await audio.arrayBuffer()))
-                scores.push(100*wordErrorRate(row.transcription,await transcribe(path,language)))
+                const result = await transcribe(path,language,'base')
+                scores.push(100*wordErrorRate(row.transcription,result))
+                cers.push(100*characterErrorRate(row.transcription,result))
               }
               const mean = scores.reduce((sum,score)=>sum+score,0)/scores.length
-              console.log('EVALUATED '+language+' '+scores.length+' FLEURS clips: mean per-clip WER '+mean.toFixed(1)+'%, clips '+scores.map(score=>score.toFixed(1)+'%').join(', '))
+              const meanCer = cers.reduce((sum,score)=>sum+score,0)/cers.length
+              console.log('EVALUATED '+language+' '+scores.length+' FLEURS clips: mean per-clip WER '+mean.toFixed(1)+'%, CER '+meanCer.toFixed(1)+'%, clips '+scores.map(score=>score.toFixed(1)+'%').join(', '))
             }
             for (const minutes of [30,60]) {
               await transcribe('/tmp/notepilot-continuous-'+minutes+'.ogg','english')
