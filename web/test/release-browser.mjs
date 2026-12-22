@@ -73,7 +73,7 @@ try {
   await button('Notes').click()
   for (const output of ['Detailed notes','Quick summary','Detailed summary','Minutes of meeting']) {
     await page.getByLabel('Output').selectOption(output)
-    await button('Generate notes').click()
+    await button('Generate source excerpts').click()
     const notes = await page.getByRole('textbox',{name:output,exact:true}).inputValue()
     for (const fact of fixture) assert.ok(notes.includes(fact),output + ' omitted: ' + fact)
   }
