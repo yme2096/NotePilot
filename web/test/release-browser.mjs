@@ -24,6 +24,8 @@ try {
   const upload = page.locator('input[type=file]')
   await upload.setInputFiles({name:'invalid.wav',mimeType:'audio/wav',buffer:Buffer.from('not a recording')})
   await status.filter({hasText:'could not decode this audio track'}).waitFor()
+  await page.locator('audio').waitFor() // the invalid original is retained for manual recovery
+  await newSession('Upload media')
   await upload.evaluate(input => {
     const transfer = new DataTransfer()
     transfer.items.add(new File([new Uint8Array(100*1024*1024+1)],'oversize.wav',{type:'audio/wav'}))
@@ -31,7 +33,8 @@ try {
     input.dispatchEvent(new Event('change',{bubbles:true}))
   })
   await status.filter({hasText:'100 MB'}).waitFor()
-  console.log('PASS: invalid and oversized audio are rejected.')
+  console.log('PASS: invalid audio retained for recovery and oversized audio rejected.')
+  await newSession('Upload media')
 
   const model = /^https:\/\/huggingface\.co\//
   const failModel = route => route.abort()
@@ -101,13 +104,14 @@ try {
 
   await button('Notes').click()
   await page.getByLabel('Output').selectOption('Minutes of meeting')
-  assert.equal(await button('Draft with local AI').count(),0)
+  assert.equal(await button('Generate AI notes (local)').isEnabled(),true)
   const minutes = await page.getByRole('textbox',{name:'Minutes of meeting',exact:true}).inputValue()
   for (const fact of fixture) assert.ok(minutes.includes(fact))
-  console.log('PASS: formal meeting minutes remain source-backed and cannot be replaced by a generative draft.')
+  console.log('PASS: saved extractive meeting minutes remain source-backed after refresh; AI is separately invoked.')
 } catch (error) {
   console.error(await page.locator('body').innerText())
   throw error
 } finally {
   await browser.close()
 }
+

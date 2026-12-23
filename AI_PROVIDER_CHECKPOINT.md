@@ -4,7 +4,7 @@
 
 ## Evidence
 
-The private uploaded 15.06-second Chrome Opus recording decoded with FFmpeg independently of NotePilot: mono 48 kHz → 240,960 finite float32 samples at 16 kHz, RMS 0.0841, peak 0.976. The user confirmed English speech about NotePilot. No verbatim human reference is available.
+The private uploaded 15.06-second Chrome Opus recording decoded with FFmpeg independently of NotePilot: mono 48 kHz → 240,960 finite float32 samples at 16 kHz, RMS 0.0841, peak 0.976. The user confirmed English speech about NotePilot. No verbatim human reference is available. Independent Chromium AudioContext decoding returned exactly 240,960 samples, 16 kHz, mono, zero nonfinite values, RMS 0.084034, peak 0.973625. Correlation with FFmpeg PCM was 0.9999196 at zero sample lag. This provides direct evidence against browser resampling/PCM conversion being the source of the failure. Independent Vosk Indian English small model (non-Whisper) also returned unrelated text; not a viable replacement.
 
 Whisper Tiny/Base/Small ONNX, Faster-Whisper Base/Small/Medium, and now CPU int8 Distil Large-v3, Turbo and full Large-v3 failed to recover that topic. Turbo repeated unrelated sentences both with and without Silero VAD. The entire clip was submitted in one call (no browser windows or workers); this reproduces the failure *class* independently of duplicate buffer processing. High-pass filtering at 80/150/250 Hz with compression did not rescue recognition. Full Large-v3 also produced unrelated conversation, with or without Silero VAD (4.57–5.87 s inference, peak RSS ~3.00 GiB). Therefore the hosted Large-v3 candidate is not assumed to fix this specific recording. This establishes recognition failure on the input and insufficient prior validation; it does not establish why the audio is difficult or that the original reported exact sentence was generated from this identical clip.
 
@@ -26,7 +26,7 @@ Compute WER / grapheme CER using web/src/quality-metrics.ts against the emitted 
 
 ## New candidate: stronger optional online AI
 
-- Private browser processing remains default. Experimental Large-v3 Turbo model is available to retry locally (large download, unverified in browser).
+- Private browser processing remains default. The installed Transformers.js version explicitly falls back to English when language is omitted; automatic/mixed detection is offered only for the optional Groq engine, not misrepresented as local support. Experimental Large-v3 Turbo model is available to retry locally (large download, unverified in browser).
 - Groq Free BYOK: Whisper Large-v3 and GPT-OSS 120B. The candidate is not yet quality-certified. User must confirm Free plan, enter their key in the UI (session memory only), and approve each audio/transcript transfer. Groq direct HTTPS requests do not use NotePilot servers or store the API key; never silently fall back to paid processing.
 - 16-kHz mono WAV with 5-minute overlapping windows; midpoint ownership; silence not uploaded; timestamp and no-speech checks. Free-plan account quotas can interrupt long recordings; the previous outputs and original media remain intact. No automatic billing or paid retry. Free tier availability/limits can change; user must verify their account. The app cannot verify billing settings programmatically.
 - Notes use bounded source sections, mode-specific prompts, timestamp and quantity checks, lexical topic relevance, no incomplete response accepted. These checks are not a guarantee of factual correctness.

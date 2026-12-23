@@ -20,6 +20,7 @@ function create(model: string) {
 self.onmessage = async ({data}: MessageEvent<{audio:Float32Array;model:string;language:string}>) => {
   const {audio,model,language} = data
   try {
+    if (!language) throw new Error('Select a spoken language for local Whisper. Automatic language detection is unavailable in this browser engine.')
     if (!(audio instanceof Float32Array) || !audio.length || audio.some(x=>!Number.isFinite(x)))
       throw new Error('Decoded microphone audio is invalid. Keep the original recording and retry.')
     let activeWindows = 0
