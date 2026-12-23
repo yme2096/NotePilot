@@ -55,6 +55,19 @@ export function assessTranscript(segments: Segment[], duration = 0, expectedSpee
     if (separated || indices.length >= 3 && indices.length / segments.length >= .6) suspicious.push(...indices)
   }
   if (suspicious.length) warnings.push('Repeated phrases or tokens may indicate hallucination. Compare the recording and retry.')
+  // Model hallucinations can differ by a leading token or contraction. Flag
+  // clusters of near-identical phrases without changing the transcript.
+  const candidates=segments.map((s,i)=>({i,words:new Set(canonical(s.text).split(' ').filter(Boolean))})).filter(x=>x.words.size>=4)
+  for(let i=0;i<candidates.length;i++){
+    const a=candidates[i],matches=[a.i]
+    // Bound comparison work on long sessions, including repeated neighboring windows.
+    for(let j=i+1;j<Math.min(candidates.length,i+16);j++){
+      const b=candidates[j],shared=[...a.words].filter(w=>b.words.has(w)).length
+      if(shared/Math.max(a.words.size,b.words.size)>=.8)matches.push(b.i)
+    }
+    if(matches.length>=3)suspicious.push(...matches)
+  }
+  if(suspicious.length && !warnings.some(w=>w.startsWith('Repeated phrases'))) warnings.push('Near-identical phrases may indicate hallucination. Compare the recording and retry.')
   if (!meaningful && expectedSpeech) warnings.push('Speech-like audio was detected but the words appear unreliable.')
   return {blocking: Boolean(warnings.length),warnings,suspicious:[...new Set(suspicious)].sort((a,b)=>a-b)}
 }

@@ -27,7 +27,7 @@ export function Account({entry,onImport}:{entry?:Entry;onImport:(item:Entry)=>vo
     finally { wait(false) }
   }
   return <section className="card setup"><h2>Cloud account</h2>
-    <p className="lead">Cloud copies contain transcripts and notes. Media stays on this device.</p>
+    <p className="lead">Cloud copies contain transcripts and notes. Media stays on this device unless you explicitly choose online AI.</p>
     {identity ? <><p>{identity}</p><div className="controls">
       {entry && <button disabled={busy} onClick={()=>run(async()=>{
         if(!confirm('Save this transcript and its notes to your cloud account? An existing copy of this session will be replaced.'))return

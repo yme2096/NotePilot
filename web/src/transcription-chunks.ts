@@ -22,7 +22,7 @@ export function selectWindowSegments(chunks: Chunk[], window: Window) {
   return chunks.flatMap(chunk => {
     const [start, end] = chunk.timestamp
     const text = chunk.text.trim()
-    if (start == null || !text) return []
+    if (start == null || !Number.isFinite(start) || (end != null && !Number.isFinite(end)) || !text) return []
     const stop = Math.min(end ?? duration, duration)
     if (start < 0 || start >= stop) return []
     const midpoint = (base + (start + stop) / 2) * sampleRate
@@ -30,3 +30,4 @@ export function selectWindowSegments(chunks: Chunk[], window: Window) {
     return [{ start: base + start, end: base + stop, text }]
   })
 }
+

@@ -19,6 +19,9 @@ function App() {
   const [consent, agree] = useState(false)
   const [language, setLanguage] = useState('english')
   const [model, setModel] = useState('base')
+  const [provider,setProvider] = useState<'local'|'groq'>('local')
+  const [apiKey,setApiKey] = useState('')
+  const [freePlan,setFreePlan] = useState(false)
   const [qualityMode,setQualityMode] = useState<'fast'|'accurate'|'multilingual'>('accurate')
   const [device, setDevice] = useState('')
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
@@ -42,7 +45,9 @@ function App() {
   const processingRun = useRef(0)
   const entry = entries.find(item => item.id === active)
   const quality = entry ? assessTranscript(entry.segments,entry.duration) : null
-  const blocked = Boolean(quality?.blocking || entry?.transcriptionIssue)
+  const needsAudioReview=Boolean(entry && audioUrl && !entry.transcriptReviewed)
+  const repetitionOnly=Boolean(quality?.blocking && quality.warnings.every(w=>/^(Repeated|Near-identical) phrases/.test(w)))
+  const blocked = Boolean((quality?.blocking && !(repetitionOnly && entry?.transcriptReviewed)) || entry?.transcriptionIssue || needsAudioReview)
   const update = (item: Entry) => list(current => [item,...current.filter(other => other.id !== item.id)])
   const error = (cause: unknown) => notify(cause instanceof Error ? cause.message : String(cause))
   useEffect(() => { get<Entry[]>('sessions').then(items => { list(items ?? []); setReady(true) }).catch(error) }, [])
@@ -75,7 +80,7 @@ function App() {
     const run = ++processingRun.current
     notify('Decoding audio…')
     // Persist the original before decoding. Failed/cancelled retries never replace previous work.
-    let current: Entry = { ...(previous ?? empty()), title, duration: 0, segments: [], outputs: {}, transcriptionIssue: 'Transcription not completed. Retry using the original recording.' }
+    let current: Entry = { ...(previous ?? empty()), title, duration: 0, segments: [], outputs: {}, staleOutputs:[], transcriptReviewed:false, transcriptionIssue: 'Transcription not completed. Retry using the original recording.' }
     try {
       if (!blob.size || blob.size > maxBytes) throw new Error('Choose a media file between 1 byte and 100 MB.')
       if (!previous) {
@@ -88,8 +93,13 @@ function App() {
       if (run !== processingRun.current) return
       current.duration = buffer.length / 16000
       if (!previous) update({...current})
-      notify('Loading local Whisper model…')
-      const job = new Worker(new URL('./transcribe.worker.ts', import.meta.url), {type:'module'})
+      if (provider==='groq' && (!freePlan || !apiKey.trim() || !confirm('Send this recording to Groq for speech recognition? Use only a Free-plan account; no paid fallback. Your original recording remains saved locally.'))) {
+        notify('Cloud transcription not authorized. Original recording saved; configure the Free plan or retry locally.')
+        setBusy(false); return
+      }
+      notify(provider==='groq'?'Preparing Groq speech recognition…':'Loading local Whisper model…')
+      const job = provider==='groq' ? new Worker(new URL('./groq-transcribe.worker.ts',import.meta.url),{type:'module'}) :
+        new Worker(new URL('./transcribe.worker.ts', import.meta.url), {type:'module'})
       worker.current = job
       function complete(message: string) {
         job.terminate()
@@ -105,7 +115,7 @@ function App() {
         if (data.type === 'status') notify(data.message)
         if (data.type === 'chunk') {
           current = {...current, segments:[...current.segments, ...data.segments]}
-          notify('Transcribing locally · ' + data.progress + '%')
+          notify('Transcribing '+(provider==='groq'?'with Groq':'locally')+' · ' + data.progress + '%')
         }
         if (data.type === 'done') {
           const report = assessTranscript(current.segments,current.duration,Boolean(data.speechDetected))
@@ -119,7 +129,7 @@ function App() {
           complete(issue ? 'Transcript needs review: ' + issue : 'Transcript ready.')
         }
       }
-      job.postMessage({audio:buffer, model:'onnx-community/whisper-' + model, language}, [buffer.buffer])
+      job.postMessage({audio:buffer, model:'onnx-community/whisper-' + model, language, ...(provider==='groq'?{key:apiKey}:{})}, [buffer.buffer])
     } catch (cause) { if (run === processingRun.current) { error(cause); setBusy(false) } }
   }
   async function startRecording() {
@@ -152,6 +162,8 @@ function App() {
       const note = item.outputs[mode] ?? item.segments.map(cite).join('\n')
       let blob = new Blob([note],{type:'text/plain;charset=utf-8'})
       const ext = format === 'Markdown' ? 'md' : format.toLowerCase()
+      if (panel==='Notes' && format!=='JSON' && format!=='SRT' && format!=='VTT' && !item.outputs[mode]?.trim()) throw new Error('Generate or edit notes before exporting this output.')
+      if ((blocked || item.staleOutputs?.includes(mode)) && !confirm('This content has unresolved transcript warnings or notes based on an older transcript. Export unverified material anyway?')) return
       if (format === 'JSON') blob = new Blob([JSON.stringify(item,null,2)],{type:'application/json'})
       if (format === 'SRT' || format === 'VTT') blob = new Blob([subtitles(item.segments,format === 'VTT')],{type:'text/plain;charset=utf-8'})
       if (format === 'DOCX') {
@@ -185,21 +197,25 @@ function App() {
     }
     window.addEventListener('message',receive)
     return () => window.removeEventListener('message',receive)
-  }, [ready,busy,recording,language,model])
+  }, [ready,busy,recording,language,model,provider,apiKey,freePlan])
 
   function writeNotes(item: Entry) {
     const report = assessTranscript(item.segments,item.duration)
-    if (report.blocking || item.transcriptionIssue) { notify('AI notes blocked: ' + [item.transcriptionIssue,...report.warnings].filter(Boolean).join(' ') + ' Review the audio, edit the transcript, or retry transcription.'); return }
+    if (blocked || (report.blocking && !item.transcriptReviewed) || item.transcriptionIssue) { notify('AI notes blocked: ' + [item.transcriptionIssue,...report.warnings].filter(Boolean).join(' ') + ' Review the audio, edit the transcript, or retry transcription.'); return }
     const passages = item.segments.filter(segment=>segment.text.trim())
     const transcript = passages.map(cite).join('\n')
     if (transcript.length > 120_000) {
       notify('This local AI run exceeds 120,000 transcript characters. Split into shorter sessions; the original recording is safe.')
       return
     }
-    const job = new Worker(new URL('./generate.worker.ts',import.meta.url),{type:'module'})
+    if(provider==='groq' && (!freePlan || !apiKey.trim() || !confirm('Send the transcript to Groq to generate AI notes? Use only your Free-plan account; no paid fallback.'))) {
+      notify('Cloud notes not authorized. Previous notes remain intact.'); return
+    }
+    const job = provider==='groq'?new Worker(new URL('./groq-notes.worker.ts',import.meta.url),{type:'module'}):
+      new Worker(new URL('./generate.worker.ts',import.meta.url),{type:'module'})
     worker.current = job
     setBusy(true)
-    notify('Starting local AI…')
+    notify(provider==='groq'?'Starting Groq AI…':'Starting local AI…')
     const run = ++processingRun.current
     const targetMode = mode
     const finish = (message:string) => {
@@ -210,20 +226,23 @@ function App() {
       notify(message)
     }
     job.onerror = event => finish(event.message || 'The local writing model could not start.')
-    job.onmessageerror = () => finish('Local AI failed: invalid worker message. Previous notes were kept.')
+    job.onmessageerror = () => finish('AI failed: invalid worker message. Previous notes were kept.')
     job.onmessage = ({data}) => {
       if (run !== processingRun.current) return
-      if (data.error) return finish('Local AI failed: '+data.error+' Previous notes were kept.')
+      if (data.error) return finish('AI failed: '+data.error+' Previous notes were kept.')
       if (data.status) notify(data.status)
       if (Object.hasOwn(data,'text')) {
-        if (typeof data.text !== 'string' || !data.text.trim()) return finish('Local AI returned empty notes. Previous notes were kept.')
-        update({...item,outputs:{...item.outputs,[targetMode]:data.text}})
+        if (typeof data.text !== 'string' || !data.text.trim()) return finish('AI returned empty notes. Previous notes were kept.')
+        update({...item,outputs:{...item.outputs,[targetMode]:data.text},staleOutputs:item.staleOutputs?.filter(m=>m!==targetMode)})
         showPanel('Notes')
-        finish('Local AI draft ready. Unverified: check every statement against the recording.')
+        finish((provider==='groq'?'Groq':'Local')+' AI draft ready. Unverified: check every statement against the recording.')
       }
     }
-    job.postMessage({text:transcript,mode:targetMode,focus,length})
+    job.postMessage({text:transcript,mode:targetMode,focus,length,...(provider==='groq'?{key:apiKey}:{})})
   }
+  const aiSettings = <div className="controls"><label>AI processing<select aria-label="AI processing" disabled={busy || recording!=='idle'} value={provider} onChange={e=>setProvider(e.target.value as typeof provider)}><option value="local">Private · browser local</option><option value="groq">Online · Groq Free (bring your own key)</option></select></label>
+    {provider==='groq' && <><label>Groq API key (session only)<input type="password" autoComplete="off" spellCheck={false} disabled={busy || recording!=='idle'} value={apiKey} onChange={e=>setApiKey(e.target.value.trim())}/></label><label className="check"><input type="checkbox" disabled={busy || recording!=='idle'} checked={freePlan} onChange={e=>setFreePlan(e.target.checked)}/> I use Groq Free, without paid billing.</label><small>Audio or transcript is sent directly to Groq only after confirmation. NotePilot never stores the key. Free quotas may interrupt long recordings. <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">Get a free key</a>.</small></>}
+    </div>
   const visible = entries.filter(item => (view === 'Trash' ? item.deleted : !item.deleted && (view !== 'Favorites' || item.favorite)) &&
     [item.title,item.tags ?? '',...item.segments.map(s=>s.text)].some(text=>text.toLowerCase().includes(query.toLowerCase())))
   const saved = entries.filter(item => !item.deleted)
@@ -232,7 +251,7 @@ function App() {
       <div className="brand"><span><AudioLines size={22}/></span><b>NotePilot</b></div>
       <button className="primary new" disabled={!ready || busy || recording !== 'idle'} onClick={newSession}><Plus size={18}/> New session</button>
       <nav>{(['All sessions','Favorites','Trash','Account'] as const).map((name,index) => { const Icon = [FileText,Star,Trash2,FileText][index]; return <button key={name} disabled={busy || recording !== 'idle'} className={view===name?'selected':''} onClick={() => { show(name); search(''); notify('') }}><Icon size={17}/>{name}</button> })}</nav>
-      <div className="rail-bottom"><button onClick={() => setDark(!dark)}><Moon size={17}/> {dark?'Light appearance':'Dark appearance'}</button><small>Media stays in this browser</small></div>
+      <div className="rail-bottom"><button onClick={() => setDark(!dark)}><Moon size={17}/> {dark?'Light appearance':'Dark appearance'}</button><small>{provider==='groq'?'Online AI requires your permission':'Media stays in this browser'}</small></div>
     </aside>
     <main>
       <header className="top"><span>Workspace <span className="crumb">/</span> {view}</span><span className="status"><i/> Local workspace</span></header>
@@ -243,7 +262,8 @@ function App() {
         <div className="choices">{['Microphone','Browser tab','Upload media','Paste transcript'].map((label,index) => { const Icon = [Mic,Monitor,Upload,FileText][index]; return <button disabled={busy || recording !== 'idle'} key={label} className={input===label?'picked':''} onClick={() => choose(label)}><Icon size={22}/>{label}</button> })}</div>
         <section className="card setup">
           <h2>{input}</h2>
-          {input !== 'Paste transcript' && <div className="controls"><label>Quality mode<select aria-label="Transcription quality mode" value={qualityMode} onChange={e=>{const next=e.target.value as typeof qualityMode;setQualityMode(next);setModel(next==='fast'?'tiny':next==='accurate'?'base':'small')}}><option value="fast">Fast · Tiny (lower accuracy)</option><option value="accurate">Accurate · Base (CPU-friendly)</option><option value="multilingual">Multilingual · Small (slow on CPU)</option></select></label><label>Language<select value={language} onChange={e=>setLanguage(e.target.value)}><option value="english">English</option><option value="telugu">Telugu (experimental)</option><option value="hindi">Hindi (experimental)</option></select></label><label>Whisper model<select value={model} onChange={e=>{setModel(e.target.value);setQualityMode(e.target.value==='tiny'?'fast':e.target.value==='small'?'multilingual':'accurate')}}><option value="tiny">Tiny</option><option value="base">Base</option><option value="small">Small (higher resource use)</option></select></label></div>}
+          {aiSettings}
+          {input !== 'Paste transcript' && <div className="controls"><label>Quality mode<select aria-label="Transcription quality mode" disabled={busy || recording!=='idle' || provider==='groq'} value={qualityMode} onChange={e=>{const next=e.target.value as typeof qualityMode;setQualityMode(next);setModel(next==='fast'?'tiny':next==='accurate'?'base':'small')}}><option value="fast">Fast · Tiny (lower accuracy)</option><option value="accurate">Accurate · Base (CPU-friendly)</option><option value="multilingual">Multilingual · Small (slow on CPU)</option></select></label><label>Language<select disabled={busy || recording!=='idle'} value={language} onChange={e=>setLanguage(e.target.value)}><option value="english">English</option><option value="">Auto-detect / mixed</option><option value="telugu">Telugu (experimental)</option><option value="hindi">Hindi (experimental)</option></select></label><label>Whisper model<select disabled={busy || recording!=='idle' || provider==='groq'} value={model} onChange={e=>{setModel(e.target.value);setQualityMode(e.target.value==='tiny'?'fast':e.target.value==='small'?'multilingual':'accurate')}}><option value="tiny">Tiny</option><option value="base">Base</option><option value="small">Small (higher resource use)</option><option value="large-v3-turbo">Large-v3 Turbo (experimental; large download)</option></select></label></div>}
           {input === 'Paste transcript' ? <><textarea aria-label="Transcript" placeholder="Paste your transcript here…" value={paste} maxLength={250000} onChange={e=>setPaste(e.target.value)}/><button className="primary" disabled={!paste.trim()} onClick={() => { const item=empty(); item.title='Imported transcript'; item.segments=paste.trim().split(/\n+/).filter(line=>line.trim()).map(text=>({start:0,end:0,text:text.trim()})); update(item); open(item.id); setPaste('') }}>Create session</button></> :
           input === 'Upload media' ? <label className="upload"><Upload size={26}/> Select audio or video · Up to 100 MB and 60 minutes<input type="file" accept="audio/*,video/*,.m4a,.mov" disabled={busy} onChange={e=>{ const file=e.target.files?.[0]; if(file) void processMedia(file,file.name.slice(0,160)) }}/></label> :
           <>{input === 'Microphone' && <div className="controls"><label>Input device<select value={device} onChange={e=>setDevice(e.target.value)}><option value="">System default</option>{devices.map(item=><option key={item.deviceId} value={item.deviceId}>{item.label || 'Microphone'}</option>)}</select></label><button onClick={async()=>{ try{const s=await capture('mic',''); s.getTracks().forEach(t=>t.stop()); setDevices((await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput' && d.deviceId))}catch(cause){error(cause)} }}>Find microphones</button></div>}
@@ -254,27 +274,29 @@ function App() {
         <input className="title" aria-label="Session name" value={entry.title} readOnly={busy} maxLength={160} onChange={e=>update({...entry,title:e.target.value})}/>
         <p className="lead">{new Date(entry.created).toLocaleDateString()} · {entry.duration ? clock(entry.duration) : 'Untimed transcript'}</p>
         {audioUrl && <audio ref={audio} src={audioUrl} controls/>}
+        {aiSettings}
         <div className="controls"><label>Tags<input aria-label="Tags" value={entry.tags ?? ''} disabled={busy} onChange={e=>update({...entry,tags:e.target.value})}/></label><button disabled={busy} onClick={()=>update({...entry,favorite:!entry.favorite})}><Star size={16} fill={entry.favorite?'currentColor':'none'}/> {entry.favorite?'Favorited':'Favorite'}</button>
         <button disabled={busy} onClick={()=>{update({...entry,deleted:!entry.deleted});show(entry.deleted?'All sessions':'Trash')}}>{entry.deleted?'Restore':'Move to trash'}</button>
         {entry.deleted && <button onClick={async()=>{ if(confirm('Permanently delete this session and its local audio?')) { await del('media:'+entry.id); list(items=>items.filter(i=>i.id!==entry.id)); show('Trash') } }}>Delete permanently</button>}
-        {audioUrl && <label>Retry language<select aria-label="Retry language" value={language} disabled={busy} onChange={e=>setLanguage(e.target.value)}><option value="english">English</option><option value="telugu">Telugu (experimental)</option><option value="hindi">Hindi (experimental)</option></select></label>}
-        {audioUrl && <label>Retranscription model<select aria-label="Retry with model" value={model} disabled={busy} onChange={e=>{setModel(e.target.value);setQualityMode(e.target.value==='tiny'?'fast':e.target.value==='small'?'multilingual':'accurate')}}><option value="tiny">Fast · Tiny</option><option value="base">Accurate · Base</option><option value="small">Multilingual · Small</option></select></label>}
+        {audioUrl && <label>Retry language<select aria-label="Retry language" value={language} disabled={busy} onChange={e=>setLanguage(e.target.value)}><option value="english">English</option><option value="">Auto-detect / mixed</option><option value="telugu">Telugu (experimental)</option><option value="hindi">Hindi (experimental)</option></select></label>}
+        {audioUrl && <label>Retranscription model<select aria-label="Retry with model" value={model} disabled={busy || provider==='groq'} onChange={e=>{setModel(e.target.value);setQualityMode(e.target.value==='tiny'?'fast':e.target.value==='small'?'multilingual':'accurate')}}><option value="tiny">Fast · Tiny</option><option value="base">Accurate · Base</option><option value="small">Multilingual · Small</option><option value="large-v3-turbo">Large-v3 Turbo (experimental; large download)</option></select></label>}
         {audioUrl && <button disabled={busy} onClick={async()=>{try{const blob=await get<Blob>('media:'+entry.id); if(blob && (!entry.segments.length || confirm('Replace the current transcript and generated notes?'))) void processMedia(blob,entry.title,entry)}catch(cause){error(cause)}}}>Retry transcription</button>}
         <label>Export format<select value={format} onChange={e=>setFormat(e.target.value)}>{['Markdown','TXT','JSON','SRT','VTT','PDF','DOCX'].map(f=><option key={f}>{f}</option>)}</select></label><button onClick={()=>exportEntry(entry)}><Download size={16}/> Export</button></div>
-        {blocked && <div role="alert" className="notice"><strong>Transcript quality warning.</strong> {[entry.transcriptionIssue,...(quality?.warnings??[])].filter(Boolean).join(' ')} Compare with the original recording and choose Retry transcription. Notes generation is blocked until the transcript is corrected. {entry.transcriptionIssue && !quality?.blocking && <button disabled={busy} onClick={()=>{if(confirm('I checked the entire recording and corrected or confirmed the transcript.'))update({...entry,transcriptionIssue:undefined})}}>Confirm reviewed transcript</button>}</div>}
+        {blocked && <div role="alert" className="notice"><strong>{entry.transcriptionIssue || quality?.blocking?'Transcript quality warning.':'Review transcription before generating notes.'}</strong> {[entry.transcriptionIssue,...(quality?.warnings??[])].filter(Boolean).join(' ')} Compare with original audio; retry or edit any incorrect words. Notes generation requires a usable, reviewed transcript. {(needsAudioReview || entry.transcriptionIssue) && (!quality?.blocking || repetitionOnly && audioUrl) && <button disabled={busy} onClick={()=>{if(confirm('I checked the entire recording and corrected or confirmed the transcript, including any genuine repetitions.'))update({...entry,transcriptionIssue:undefined,transcriptReviewed:true})}}>Confirm reviewed transcript</button>}</div>}
         <div className="tabs">{(['Transcript','Notes','Ask'] as const).map(tab=><button key={tab} className={panel===tab?'selected':''} onClick={()=>showPanel(tab)}>{tab}</button>)}</div>
         <section className="card workspace">
         {panel === 'Transcript' && <><label className="search"><Search size={17}/><input value={query} placeholder="Find in transcript" onChange={e=>search(e.target.value)}/></label>
           {entry.segments.map((segment,index)=>segment.text.toLowerCase().includes(query.toLowerCase()) && <div className="segment" key={index}>
           <button disabled={!audioUrl} onClick={()=>{ if(audio.current) audio.current.currentTime=segment.start }}>{clock(segment.start)}</button>
           <input aria-label={'Speaker for segment ' + (index + 1)} placeholder="Speaker" value={segment.speaker ?? ''} disabled={busy} onChange={e=>update({...entry,segments:entry.segments.map((s,i)=>i===index?{...s,speaker:e.target.value}:s)})}/>
-          <textarea aria-label={'Transcript segment ' + (index + 1)} value={segment.text} disabled={busy} onChange={e=>update({...entry,segments:entry.segments.map((s,i)=>i===index?{...s,text:e.target.value}:s)})}/></div>)}
-          {!entry.segments.length && <p>Transcript segments appear here as processing finishes.</p>}</>}
+          <textarea aria-label={'Transcript segment ' + (index + 1)} value={segment.text} disabled={busy} onChange={e=>update({...entry,transcriptReviewed:false,staleOutputs:Object.keys(entry.outputs) as Mode[],transcriptionIssue:'Transcript edited. Review against the recording before generating fresh notes.',segments:entry.segments.map((s,i)=>i===index?{...s,text:e.target.value}:s)})}/><button disabled={busy} onClick={()=>{if(confirm('Remove this transcript segment? The original audio is preserved.'))update({...entry,transcriptReviewed:false,staleOutputs:Object.keys(entry.outputs) as Mode[],transcriptionIssue:'Transcript edited. Review against the recording before generating fresh notes.',segments:entry.segments.filter((_,i)=>index!==i)})}}>Remove segment</button></div>)}
+          {!entry.segments.length && <p>No usable transcript yet. Retry transcription or enter the words while listening to the original recording.</p>}
+          {audioUrl && <button disabled={busy} onClick={()=>{const start=Math.min(Math.max(0,audio.current?.currentTime??0),Math.max(0,entry.duration-.1));update({...entry,transcriptReviewed:false,staleOutputs:Object.keys(entry.outputs) as Mode[],transcriptionIssue:'Manual transcript editing in progress. Review the complete recording.',segments:[...entry.segments,{start,end:Math.min(entry.duration,start+5),text:''}].sort((a,b)=>a.start-b.start)})}}>Add transcript segment at playback position</button>}</>}
         {panel === 'Notes' && <><div className="controls"><label>Output<select disabled={busy} value={mode} onChange={e=>setMode(e.target.value as Mode)}>{modes.map(m=><option key={m}>{m}</option>)}</select></label>
           {mode==='Custom notes' && <><label>Focus<input value={focus} onChange={e=>setFocus(e.target.value)}/></label><label>Length<select value={length} onChange={e=>setLength(e.target.value)}>{['Very short','Short','Medium','Detailed','Comprehensive'].map(l=><option key={l}>{l}</option>)}</select></label></>}
-          <button disabled={busy || !entry.segments.length || blocked} onClick={()=>{if(!entry.outputs[mode] || confirm('Replace the current notes for this output?'))update({...entry,outputs:{...entry.outputs,[mode]:generate(entry,mode,focus,length)}})}}>Generate source excerpts</button>{<button className="primary" disabled={busy || !entry.segments.length || blocked} onClick={()=>{if(!entry.outputs[mode] || confirm("Replace the current output with a local AI draft?")) writeNotes(entry)}}>Generate AI notes (local)</button>}</div>
-          <small>{'Extractive notes cite source passages. Local AI drafts are experimental and may omit or misstate details.'}</small>
-          <textarea className="editor" aria-label={mode} disabled={busy} value={entry.outputs[mode] ?? ''} placeholder="Generated notes appear here. Your edits save automatically." onChange={e=>update({...entry,outputs:{...entry.outputs,[mode]:e.target.value}})}/></>}
+          <button disabled={busy || !entry.segments.length || blocked} onClick={()=>{if(!entry.outputs[mode] || confirm('Replace the current notes for this output?'))update({...entry,outputs:{...entry.outputs,[mode]:generate(entry,mode,focus,length)},staleOutputs:entry.staleOutputs?.filter(m=>m!==mode)})}}>Generate source excerpts</button>{<button className="primary" disabled={busy || !entry.segments.length || blocked} onClick={()=>{if(!entry.outputs[mode] || confirm("Replace the current output with an AI draft?")) writeNotes(entry)}}>{provider==='groq'?'Generate AI notes (Groq)':'Generate AI notes (local)'}</button>}</div>
+          <small>{'Extractive notes cite source passages. AI drafts are experimental and may omit or misstate details.'}</small>
+          {entry.staleOutputs?.includes(mode) && <p role="alert">These notes were generated before the transcript was edited. Regenerate or verify and edit them before export.</p>}<textarea className="editor" aria-label={mode} disabled={busy} value={entry.outputs[mode] ?? ''} placeholder="Generated notes appear here. Your edits save automatically." onChange={e=>update({...entry,outputs:{...entry.outputs,[mode]:e.target.value},staleOutputs:entry.staleOutputs?.filter(m=>m!==mode)})}/></>}
         {panel === 'Ask' && <><p>Find passages related to a question.</p><form className="controls" onSubmit={e=>{e.preventDefault(); if(question.trim()){setThread(items=>[...items,{question,segments:retrieve(entry.segments,question)}]);ask('')}}}><input aria-label="Question" placeholder="What did the speaker say about…" value={question} onChange={e=>ask(e.target.value)}/><button className="primary">Find passages</button></form>
           {thread.map((item,index)=><article key={index}><h3>{item.question}</h3>{item.segments.length ? item.segments.map((s,i)=><p key={i}>{cite(s)}</p>) : <p>No matching information in this transcript.</p>}</article>)}</>}
         </section>

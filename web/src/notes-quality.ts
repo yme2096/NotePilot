@@ -53,3 +53,16 @@ export function validateDraftFacts(draft:string, source:string) {
     throw new Error('Local AI contradicted the stated zero paid API budget. Draft rejected.')
   return draft
 }
+
+// A conservative lexical relevance check, not a semantic accuracy guarantee.
+// Catch drafts about an unrelated subject, including nonempty generic answers.
+export function validateTopicCoverage(draft:string,source:string,mode=''){
+  if(mode==='Action items' && /^(?:#.*\n)?\s*no (?:explicit |stated )?action items (?:were )?stated[.!]?$/i.test(draft.trim()) && !/\b(will|must|assigned|task|due|deadline|action)\b/i.test(source))return draft
+  if(mode==='Questions and answers' && /^no questions (?:were )?stated[.!]?$/i.test(draft.trim()) && !/\?|\b(asked|question)\b/i.test(source))return draft
+  const stop=new Set('about after again also been before being could from have here into just like more most only other over same some such than that their them then there these they this those through under very want were what when where which while will with would your transcript source notes details section stated specified'.split(' '))
+  const words=(s:string)=>s.toLowerCase().normalize('NFKC').replace(/\[\d{2}:\d{2}:\d{2}\]/g,'').match(/[\p{L}\p{M}]{4,}/gu)?.filter(w=>!stop.has(w))??[]
+  const terms=new Set(words(source)), found=new Set(words(draft))
+  if(terms.size>=4 && [...terms].filter(w=>found.has(w)).length<Math.min(3,Math.ceil(terms.size*.15)))
+    throw new Error('AI notes do not cover enough of the source topic. Draft rejected; retry with a stronger model.')
+  return draft
+}

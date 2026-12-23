@@ -1,5 +1,5 @@
 import { env, pipeline } from '@huggingface/transformers'
-import { extractDraft, noteInstructions, validateDraftFacts } from './notes-quality'
+import { extractDraft, noteInstructions, validateDraftFacts, validateTopicCoverage } from './notes-quality'
 env.backends.onnx.wasm!.numThreads = 1
 type Input = { text:string; mode:string; focus?:string; length?:string }
 const modelId = 'onnx-community/Qwen2.5-0.5B-Instruct'
@@ -35,7 +35,7 @@ async function draft(text:string,mode:string,focus?:string,length?:string) {
  {role:'user',content:'Create '+mode+' from the following transcript segment. '+noteInstructions(mode,focus,length)+' Use only source timestamps. Preserve the technical meaning.\n\nTRANSCRIPT EVIDENCE:\n'+text}
  ] as const
  const output=await engine([...messages],{max_new_tokens:256,do_sample:false,return_full_text:false}) as Array<{generated_text:string|Array<{role:string;content:string}>}>
- return validateDraftFacts(extractDraft(output),text)
+ return validateTopicCoverage(validateDraftFacts(extractDraft(output),text),text,mode)
 }
 self.onmessage=async ({data}:MessageEvent<Input>)=>{
  try{
