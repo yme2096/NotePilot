@@ -71,6 +71,8 @@ export function validateTopicCoverage(draft:string,source:string,mode=''){
 // A wrapper heading and a list of source timestamps are not substantive notes.
 // Validate the model's actual response before adding any app-generated provenance.
 export function validateDraftEvidence(draft:string, source:string,mode=''){
+  if(mode==='Action items' && /^(?:#.*\n)?\s*no (?:explicit |stated )?action items (?:were )?stated[.!]?$/i.test(draft.trim()) && !/\b(will|must|assigned|task|due|deadline|action)\b/i.test(source))return draft
+  if(mode==='Questions and answers' && /^no questions (?:were )?stated[.!]?$/i.test(draft.trim()) && !/\?|\b(asked|question)\b/i.test(source))return draft
   const stamps=/\[\d{2}:\d{2}:\d{2}\]/g
   const body=draft.replace(stamps,'').split(/\n/).filter(line=>!/^\s*#/.test(line)).join(' ').trim()
   const tokens=(s:string)=>s.match(/[\p{L}\p{M}\p{N}]+/gu)??[]

@@ -9,3 +9,5 @@ test('local model cites real source lines, not invented timestamps or source app
  assert.throws(()=>groundLocalDraft('NotePilot records meetings and transcribes speech. [3]',groups[0],'Detailed notes'),/invalid source/)
  assert.throws(()=>groundLocalDraft('NotePilot records meetings and transcribes speech.',groups[0],'Detailed notes'),/cite/)
 })
+
+test('edited multiline transcript information is preserved',()=>{assert.equal(sourceGroups('[00:00:00] first line\ncontinuation')[0][0].text,'first line continuation')})

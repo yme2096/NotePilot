@@ -3,14 +3,18 @@ type Source = {stamp:string;text:string}
 export function sourceGroups(text:string) {
  const groups:Source[][]=[]
  let group:Source[]=[]
+ const passages:Source[]=[]
  for(const line of text.split('\n')){
   const match=line.match(/^(\[\d{2}:\d{2}:\d{2}\])\s*(.*)$/)
-  if(!match || !match[2].trim())continue
-  if(group.length>=10 || group.reduce((n,s)=>n+s.text.length,0)+match[2].length>2200){
+  if(match) passages.push({stamp:match[1],text:match[2]})
+  else if(line.trim() && passages.length) passages.at(-1)!.text+=' '+line.trim()
+ }
+ for(const passage of passages.filter(s=>s.text.trim())){
+  if(group.length>=10 || group.reduce((n,s)=>n+s.text.length,0)+passage.text.length>2200){
    if(group.length)groups.push(group);group=[]
   }
-  if(match[2].length>2200)throw new Error('Transcript segment is too long for local notes; divide it before retrying.')
-  group.push({stamp:match[1],text:match[2]})
+  if(passage.text.length>2200)throw new Error('Transcript segment is too long for local notes; divide it before retrying.')
+  group.push(passage)
  }
  if(group.length)groups.push(group)
  return groups
