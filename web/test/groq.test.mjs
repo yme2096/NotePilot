@@ -43,7 +43,7 @@ test('long notes preserve all sections and reject incomplete or unrelated drafts
  assert.match(events.at(-1).text,/NotePilot meetings/)
  assert.equal(textSections('x'.repeat(10001)).join('').length,10001)
  for(const response of [{finish_reason:'length',message:{content:'partial'}},{finish_reason:'stop',message:{content:'The weather forecast expects rain tomorrow.'}}]){
-   await assert.rejects(groqNotes(input,()=>{},async()=>Response.json({choices:[response]})),/incomplete|topic/)
+   await assert.rejects(groqNotes(input,()=>{},async()=>Response.json({choices:[response]})),/incomplete|topic|timestamp/)
  }
 })
 test('actual turbo hallucination pattern fails review without deleting repeated speech',()=>{
@@ -55,3 +55,4 @@ test('actual turbo hallucination pattern fails review without deleting repeated 
 test('topic mismatch is not an AI success',()=>{
  assert.throws(()=>validateTopicCoverage('The following is a discussion of weather forecasts.','NotePilot records microphone audio, transcribes meetings, produces summaries and exports documents.'),/source topic/)
 })
+

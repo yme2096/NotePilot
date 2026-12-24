@@ -2,7 +2,7 @@
 // NotePilot's backend, persistent storage or an automatic provider fallback.
 import { selectWindowSegments } from './transcription-chunks.ts'
 import { audioActivity, audioCoverage, languageWarning } from './transcription-quality.ts'
-import { extractDraft, noteInstructions, validateDraftFacts, validateTopicCoverage } from './notes-quality.ts'
+import { extractDraft, noteInstructions, validateDraftEvidence } from './notes-quality.ts'
 import type { Segment } from './notes'
 
 const base = 'https://api.groq.com/openai/v1'
@@ -91,9 +91,10 @@ export async function groqNotes(input:{text:string;mode:string;focus?:string;len
     },send)
     const choice=result.choices?.[0]
     if(choice?.finish_reason!=='stop')throw new Error('Groq notes response was incomplete. Previous notes were kept.')
-    const draft=validateTopicCoverage(validateDraftFacts(extractDraft([{generated_text:choice.message?.content}]),section),section,input.mode)
+    const draft=validateDraftEvidence(extractDraft([{generated_text:choice.message?.content}]),section,input.mode)
     const times=[...new Set(section.match(/\[\d{2}:\d{2}:\d{2}\]/g)??[])]
     drafts.push(draft+'\n\nSource section timestamps: '+(times.join(', ')||'Untimed transcript'))
   }
   post({text:'# '+input.mode+' · Groq AI draft (requires human verification)\n\n'+drafts.join('\n\n'),model:writingModel})
 }
+

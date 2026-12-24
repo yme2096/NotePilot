@@ -4,6 +4,8 @@ import { chromium } from 'playwright'
 
 const browser = await chromium.launch()
 const page = await browser.newPage({serviceWorkers:'block'})
+// Optional local mirror of exactly the pinned model files for offline QA.
+if(process.env.PARAKEET_MODEL_MIRROR) await page.context().route('https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/**',route=>route.fulfill({status:307,headers:{location:process.env.PARAKEET_MODEL_MIRROR+'/'+new URL(route.request().url()).pathname.split('/').pop(),'access-control-allow-origin':'*'}}))
 page.setDefaultTimeout(20000)
 const button = name => page.getByRole('button',{name,exact:true}).first()
 const status = page.getByRole('status')
@@ -114,4 +116,5 @@ try {
 } finally {
   await browser.close()
 }
+
 

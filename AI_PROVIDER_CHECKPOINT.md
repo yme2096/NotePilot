@@ -40,3 +40,45 @@ Compute WER / grapheme CER using web/src/quality-metrics.ts against the emitted 
 Live Groq evaluation requires a user-owned Free-plan key and explicit consent for the private audio, neither of which is present in the test environment. Recovering the exact original speech also requires confirming the correct recording/working microphone by listening to the actual audio and supplying a reference or new recording. No private audio was sent to Groq. Existing real-model browser CI quality gates remain in place; they must pass, including notes and multilingual gates, before production deployment. Never treat successful mocks as actual AI quality.
 
 Cost incurred: 0 INR.
+
+
+## 2026-12-24 repair: English Parakeet and real-speech evidence
+
+Release status: **BLOCKED — DO NOT MERGE OR DEPLOY** until the private regression recording and comprehensive factual notes pass.
+
+### Recognition
+- Browser English candidate uses pinned Parakeet TDT 0.6B v2 int8 ONNX (`istupakov/parakeet-tdt-0.6b-v2-onnx@13288b36e8b7a7e90d46f10cae60d9c5ec7b1d45`), ONNX Runtime Web 1.31.1, onnx-asr-web 0.1.3, WASM single-thread. Original PCM remains browser-local. First model download ~650 MB, no GPU required.
+- 28-second core windows with two-second overlap. Word midpoint ownership gives each word one window; genuine repeats are preserved. Silent windows do not invoke model. Missing coverage, blank results, and timestamp defects prevent notes.
+- Actual browser Chromium, running the real model with a locally cached copy of model files: JFK public-domain speech WER 0% (9.98 s including load); FLEURS en_us validation row 0 WER 0% (3.83 s); user's 15.06-second clip returned zero words after 7.98 s, retained original, and explicitly warned. This is safer than unrelated hallucinations but **not an accurate transcription** of the user's intended spoken explanation.
+- Independent native Sherpa ONNX int8 Parakeet v2: JFK 0%; six FLEURS en_us validation clips mean per-clip WER 9.40% (0, 12.12, 14.29, 30, 0, 0). 0.15–0.68 s inference per clip; peak RSS 989632 KiB. Proper-name failures remain.
+- Distinct continuous LibriSpeech test-clean utterances (470 unique utterances, OpenSLR dataset, manually transcribed references; concatenated sorted utterance IDs, 16 kHz mono, final ~15.4 s silence). Native model, four CPU threads: 30 min prefix 198 complete utterances, 4591 ref words, 3.22% WER; 60 min 10033 ref words, 3.94% WER, 207.79 s inference, peak RSS 1847252 KiB. These numbers are native CPU, not production browser metrics. Read speech is not Indian-accent spontaneous meetings.
+- WER computed using Levenshtein word edit distance after lowercase ASCII alphanumeric tokenization, no punctuation. Exact human transcript for private clip unavailable; no WER fabricated.
+- FFmpeg/Chromium PCM agreement from prior checkpoint makes decoding corruption unlikely. Independent recognition engines cannot recover clip; source intelligibility/capture remains unconfirmed. Fresh microphone control and exact reference requested.
+- Default English candidate switched to Parakeet **on draft branch only**. Whisper alternatives remain for retry and experimental multilingual. No English performance claim for Hindi/Telugu.
+
+### Notes
+- Actual 7B Qwen2.5-Instruct Q4_K_M CPU benchmark on real AMI meeting ES2011a, IHM validation excerpts with human transcripts. Content: remote control design goal (original/trendy/user-friendly); agenda (tool training, project plan, closing); functional/conceptual design; convenient easy-to-find remote; TV call button; light/noise; magnet on back.
+- Unconstrained 7B notes hallucinated a follow-up meeting and inferred portability. Structured JSON with per-claim source IDs improved quick summary (correct topic and concrete proposals, though agenda citation incomplete), but detailed notes and MoM omitted call button, light/noise, magnet. At temperature 0: 78.44 s detailed, 68.14 s summary, 63.98 s minutes. Peak ~6.9 GiB RAM in earlier 7B run. Strict completeness and factuality gates still failed; no automatic selection of this model yet. Existing 0.5B is visibly experimental; no fake AI success for headings-only or uncited drafts. Local model max output raised to 512 tokens; absent categories omitted, proposals not decisions. This is not yet evidence of generative quality.
+- Existing Groq opt-in remains unverified against live provider; no API charges and no private audio sent.
+- Added draft evidence guard before app-generated provenance, to reject heading-only or missing timestamp references. A lexical check cannot establish full semantic correctness.
+
+### Other checks
+- Frontend build and 45/45 unit tests passed.
+- Real-model browser release checks: invalid original preserved, oversized file rejected, model failure, cancel, reload and retry recovery, source-excerpt notes and summaries, all seven exports (Markdown TXT JSON SRT VTT PDF DOCX), persistence after reload. Extractive notes remain explicitly not AI. PDF fixed common typography with WinAnsi and still rejects unsupported scripts instead of corrupting them.
+- Actual prior extension live-transfer CI passed; prior Docker/account isolation smoke passed. Do not mistake previous or mocked tests for current full CI.
+- No production or infrastructure changes. Total additional money spent ₹0. No private recording or derived text committed.
+
+### Reproduce browser real speech
+Install `npm install`, `npm install --no-save playwright@1.56.1`, `npx playwright install chromium`; run the built site with `npm run build` and a static HTTP server. Run `node test/parakeet-real.mjs /path/to/manifest.json` from web/. Manifest is a JSON array of objects with audio pathname and reference text, or audio pathname with utterances [{start,end,text}] (for the 30/60-minute benchmark). For an unintelligible negative QA sample use expectReview:true, not a fabricated reference. Default origin http://127.0.0.1:5173; NOTEPILOT_ORIGIN overrides. Optional PARAKEET_MODEL_MIRROR points to a locally cached copy of the exact pinned HF model files (actual inference, no mocked output). Never commit private audio or transcript references. Use public JFK/FLEURS/LibriSpeech references instead.
+
+### Optional local CPU 7B candidate
+Chunking the real AMI material into two topical groups recovered the previously omitted call button, light/noise and magnet proposals in a new actual Qwen 7B run (41.74 s + 31.65 s). Agenda citation still incomplete and the model appended duplicate source excerpts, which the browser adapter strips separately; this does not certify factuality. The new local companion is experimental until complete browser/Windows and notes quality gates pass.
+
+Windows 11 setup (16 GB RAM, CPU only; initial model download ~4.4 GB):
+1. Install Python 3.11/3.12 and a CPU-only `llama-cpp-python` wheel; build from source only if necessary. Install from the official project: `py -m pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu`. No paid service or GPU.
+2. Download both Q4_K_M GGUF shards of official `Qwen/Qwen2.5-7B-Instruct-GGUF` from Hugging Face into one local folder.
+3. From the NotePilot repository, run `py scripts/local-notes.py --model "C:/models/qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf" --threads 4`. The process loads the model, prints a fresh session token, and binds only to 127.0.0.1:8765. Never expose this port to the network or share its token.
+4. In NotePilot, select Private · local 7B notes (companion), enter the token locally. Browser audio stays in NotePilot; only transcript sections are sent to the local listener. Chrome may request local-network permission. No transcript is logged by the companion; token is not persisted by the UI.
+5. Choose the desired output and generate. The model is CPU-bound and hour-long transcripts may take a long time. Keep the model running. No automatic paid or online fallback. Stop the companion with Ctrl+C.
+
+The browser adapter rejects invalid source IDs before substituting source timestamps; missing or unusable drafts preserve previous notes. The companion does not provide a guarantee of semantic faithfulness. `web/test/local-notes-real.mjs` exercises a real audio fixture and guide (NOTEPILOT_COMPANION_TOKEN environment variable); generated content still requires comparison with a verified human reference. Do not use this as a production release shortcut.

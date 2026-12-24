@@ -94,7 +94,7 @@ jobs:
             assert.match(exportFile.suggestedFilename(), /\.md$/)
             assert.ok((await readFile(await exportFile.path(),'utf8')).trim().length > 10)
             console.log('PASS: Markdown export downloads and contains notes.')
-            console.log('PASS: real browser Whisper transcript and local AI notes using public-domain speech.')
+            console.log('PASS: real browser English transcript and local AI notes using public-domain speech.')
             } catch(error) {
               qualityFailures.push('Notes: '+error.message)
               const cancel=page.getByRole('button',{name:'Cancel',exact:true})
@@ -105,8 +105,8 @@ jobs:
               await page.getByRole('button', {name:'New session', exact:true}).first().click()
               await page.getByRole('button', {name:'Upload media', exact:true}).click()
               await page.getByLabel('Language').selectOption(language)
-              if (language !== 'english') await page.getByLabel('Whisper model').selectOption('small')
-              else await page.getByLabel('Whisper model').selectOption(englishModel)
+              if (language !== 'english') await page.getByLabel('Speech model').selectOption('small')
+              else await page.getByLabel('Speech model').selectOption(englishModel)
               await page.locator('input[type=file]').setInputFiles(path)
               await page.getByText(/^(Transcript ready\.|Transcript needs review:)/).waitFor({timeout:720000})
               if(!syntheticRepeat && await page.getByText(/^Transcript needs review:/).isVisible()) qualityFailures.push('Review required: '+path)
@@ -133,7 +133,7 @@ jobs:
                 if (!audio.ok) throw new Error(language + ' reference audio HTTP ' + audio.status)
                 const path = '/tmp/notepilot-'+config+'-'+index+'.wav'
                 await writeFile(path,Buffer.from(await audio.arrayBuffer()))
-                const result = await transcribe(path,language,'base')
+                const result = await transcribe(path,language,'parakeet')
                 scores.push(100*wordErrorRate(row.transcription,result))
                 cers.push(100*characterErrorRate(row.transcription,result))
               }
@@ -227,3 +227,4 @@ jobs:
         run: |
           curl --fail --silent --show-error --max-time 15 --retry 30 --retry-delay 10 --retry-all-errors "$NOTEPILOT_ORIGIN/api/v1/health"
           node scripts/api-smoke.mjs
+

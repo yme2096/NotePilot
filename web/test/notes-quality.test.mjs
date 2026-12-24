@@ -34,3 +34,12 @@ test('real-model placeholders and truncated list markers cannot be a completed d
   assert.throws(()=>extractDraft([{generated_text:value}]))
  assert.throws(()=>validateDraftFacts('Meeting discussed [00:02:30]','[00:00:16] Actual discussion.'),/timestamp/)
 })
+
+
+import {validateDraftEvidence} from '../src/notes-quality.ts'
+test('a heading-only draft cannot masquerade as generated notes',()=>{
+ const source='[00:00:00] NotePilot records meetings, transcribes speech and exports useful notes.'
+ assert.throws(()=>validateDraftEvidence('# NotePilot speech meetings\n[00:00:00]',source),/substantive/)
+ assert.throws(()=>validateDraftEvidence('NotePilot records meetings and transcribes speech.',source),/timestamp/)
+ assert.equal(validateDraftEvidence('NotePilot records meetings and transcribes speech. [00:00:00]',source),'NotePilot records meetings and transcribes speech. [00:00:00]')
+})

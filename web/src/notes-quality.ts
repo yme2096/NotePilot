@@ -66,3 +66,19 @@ export function validateTopicCoverage(draft:string,source:string,mode=''){
     throw new Error('AI notes do not cover enough of the source topic. Draft rejected; retry with a stronger model.')
   return draft
 }
+
+
+// A wrapper heading and a list of source timestamps are not substantive notes.
+// Validate the model's actual response before adding any app-generated provenance.
+export function validateDraftEvidence(draft:string, source:string,mode=''){
+  const stamps=/\[\d{2}:\d{2}:\d{2}\]/g
+  const body=draft.replace(stamps,'').split(/\n/).filter(line=>!/^\s*#/.test(line)).join(' ').trim()
+  const tokens=(s:string)=>s.match(/[\p{L}\p{M}\p{N}]+/gu)??[]
+  const sourceBody=source.replace(stamps,'')
+  if(tokens(body).length<Math.min(5,tokens(sourceBody).length))
+    throw new Error('AI notes contain headings or insufficient substantive content. Draft rejected.')
+  // A source reference must be supplied by the model, not appended afterwards.
+  if(source.match(stamps)?.length && !draft.match(stamps)?.length)
+    throw new Error('AI notes are missing source timestamp references. Draft rejected.')
+  return validateTopicCoverage(validateDraftFacts(draft,source),source,mode)
+}
