@@ -23,7 +23,7 @@ export function groundLocalDraft(raw:unknown, sources:Source[],mode:string){
  let draft=extractDraft([{generated_text:raw}])
  // The model sometimes appends an extractive evidence appendix. Remove that
  // explicitly labeled appendix, not the model's paraphrased claims.
- draft=draft.split(/^\s*#{1,6}\s*(?:Source Citations|Source Evidence|Source Transcript)\s*$/im)[0].trim()
+ draft=draft.split(/^\s*(?:#{1,6}\s*|\*\*)?(?:Source Citations|Source Evidence|Source Transcript)(?:\*\*)?\s*:?\s*$/im)[0].trim()
  let citations=0
  draft=draft.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g,(_,list:string)=>{
   const ids=list.split(',').map(Number)

@@ -3,7 +3,7 @@ import { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { get, set, del } from 'idb-keyval'
 import { AudioLines, Plus, Mic, Monitor, Upload, FileText, Star, Trash2, Search, Moon, Download, Square, Pause, Play } from 'lucide-react'
-import { capture, decode, maxBytes, maxSeconds } from './media'
+import { capture, decode, decodeWithCompanion, pcmPlaybackWav, maxBytes, maxSeconds } from './media'
 import { assessTranscript, eligibleReplacement } from './transcription-quality'
 import { type Entry, type Segment, type Mode, modes, clock, cite, generate, retrieve, subtitles } from './notes'
 import { Account } from './account'
@@ -40,6 +40,8 @@ function App() {
   const [length, setLength] = useState('Medium')
   const [format, setFormat] = useState('Markdown')
   const [audioUrl, setAudioUrl] = useState('')
+  const [playbackVersion,setPlaybackVersion] = useState(0)
+  const [compatibilityPlayback,setCompatibilityPlayback] = useState(false)
   const [dark, setDark] = useState(localStorage.getItem('theme') === 'dark')
   const audio = useRef<HTMLAudioElement>(null)
   const recorder = useRef<MediaRecorder>(null)
@@ -59,11 +61,13 @@ function App() {
     let url: string | undefined
     setAudioUrl('')
     setThread([])
-    if (active) void get<Blob>('media:' + active).then(blob => {
-      if (blob && current) { url = URL.createObjectURL(blob); setAudioUrl(url) }
+    setCompatibilityPlayback(false)
+    if (active) void get<Blob>('media-playback:' + active).then(async copy => {
+      const blob=copy??await get<Blob>('media:' + active)
+      if (blob && current) { url = URL.createObjectURL(blob); setAudioUrl(url);setCompatibilityPlayback(Boolean(copy)) }
     }).catch(error)
     return () => { current = false; if (url) URL.revokeObjectURL(url) }
-  }, [active])
+  }, [active,playbackVersion])
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
     localStorage.setItem('theme', dark ? 'dark' : 'light')
@@ -91,7 +95,15 @@ function App() {
         if (run !== processingRun.current) return
         open(current.id)
       }
-      const buffer = await decode(blob)
+      if(provider==='machine' && !companionToken.trim())throw new Error('Start the local AI companion and enter its session token. Original audio is saved.')
+      let buffer:Float32Array
+      try {buffer=await decode(blob)}catch(cause){
+        if(provider!=='machine')throw cause
+        notify('Browser codec unavailable; decoding on your local CPU companion…')
+        buffer=await decodeWithCompanion(blob,companionToken)
+        if(run !== processingRun.current)return
+        try {await set('media-playback:'+current.id,pcmPlaybackWav(buffer));setPlaybackVersion(v=>v+1)}catch { /* original remains safe; playback cache is optional */ }
+      }
       if (run !== processingRun.current) return
       current.duration = buffer.length / 16000
       if (!previous) update({...current})
@@ -99,8 +111,8 @@ function App() {
         notify('Cloud transcription not authorized. Original recording saved; configure the Free plan or retry locally.')
         setBusy(false); return
       }
-      notify(provider==='groq'?'Preparing Groq speech recognition…':model==='parakeet'?'Loading accurate English recognition…':'Loading local Whisper model…')
-      const job = provider==='groq' ? new Worker(new URL('./groq-transcribe.worker.ts',import.meta.url),{type:'module'}) :
+      notify(provider==='machine'?'Preparing local CPU Whisper Large-v3…':provider==='groq'?'Preparing Groq speech recognition…':model==='parakeet'?'Loading accurate English recognition…':'Loading local Whisper model…')
+      const job = provider==='machine'?new Worker(new URL('./local-transcribe.worker.ts',import.meta.url),{type:'module'}):provider==='groq' ? new Worker(new URL('./groq-transcribe.worker.ts',import.meta.url),{type:'module'}) :
         model==='parakeet'?new Worker(new URL('./parakeet.worker.ts',import.meta.url),{type:'module'}):new Worker(new URL('./transcribe.worker.ts', import.meta.url), {type:'module'})
       worker.current = job
       function complete(message: string) {
@@ -131,7 +143,7 @@ function App() {
           complete(issue ? 'Transcript needs review: ' + issue : 'Transcript ready.')
         }
       }
-      job.postMessage({audio:buffer, model:'onnx-community/whisper-' + model, language, ...(provider==='groq'?{key:apiKey}:{})}, [buffer.buffer])
+      job.postMessage({audio:buffer, model:'onnx-community/whisper-' + model, language, ...(provider==='groq'?{key:apiKey}:provider==='machine'?{key:companionToken}:{})}, [buffer.buffer])
     } catch (cause) { if (run === processingRun.current) { error(cause); setBusy(false) } }
   }
   async function startRecording() {
@@ -199,7 +211,7 @@ function App() {
     }
     window.addEventListener('message',receive)
     return () => window.removeEventListener('message',receive)
-  }, [ready,busy,recording,language,model,provider,apiKey,freePlan])
+  }, [ready,busy,recording,language,model,provider,apiKey,freePlan,companionToken])
 
   function writeNotes(item: Entry) {
     const report = assessTranscript(item.segments,item.duration)
@@ -243,8 +255,8 @@ function App() {
     }
     job.postMessage({text:transcript,mode:targetMode,focus,length,...(provider==='groq'?{key:apiKey}:provider==='machine'?{key:companionToken}:{})})
   }
-  const aiSettings = <div className="controls"><label>AI processing<select aria-label="AI processing" disabled={busy || recording!=='idle'} value={provider} onChange={e=>{const next=e.target.value as typeof provider;setProvider(next);if(next!=='groq'&&!language)setLanguage('english')}}><option value="local">Private · browser local (AI notes experimental)</option><option value="machine">Private · local 7B notes (companion)</option><option value="groq">Online · Groq Free (bring your own key)</option></select></label>
-    {provider==='machine' && <><label>Companion session token<input type="password" autoComplete="off" value={companionToken} onChange={e=>setCompanionToken(e.target.value.trim())} disabled={busy}/></label><small>Start the free CPU notes companion on this computer before generating notes. Audio stays in the browser. <a href="https://github.com/yme2096/NotePilot/blob/fix/transcription-notes-quality/AI_PROVIDER_CHECKPOINT.md" target="_blank" rel="noreferrer">Local setup</a>. No paid API.</small></>}
+  const aiSettings = <div className="controls"><label>AI processing<select aria-label="AI processing" disabled={busy || recording!=='idle'} value={provider} onChange={e=>{const next=e.target.value as typeof provider;setProvider(next);if(next==='machine'||next==='local'&&!language)setLanguage('english')}}><option value="local">Private · browser local (AI notes experimental)</option><option value="machine">Private · CPU Large-v3 + 7B notes</option><option value="groq">Online · Groq Free (bring your own key)</option></select></label>
+    {provider==='machine' && <><label>Companion session token<input type="password" autoComplete="off" value={companionToken} onChange={e=>setCompanionToken(e.target.value.trim())} disabled={busy}/></label><small>Start the free CPU AI companion on this computer. Audio and transcript are sent only to its loopback address; nothing leaves this device. <a href="https://github.com/yme2096/NotePilot/blob/fix/transcription-notes-quality/AI_PROVIDER_CHECKPOINT.md" target="_blank" rel="noreferrer">Local setup</a>. No paid API.</small></>}
     {provider==='groq' && <><label>Groq API key (session only)<input type="password" autoComplete="off" spellCheck={false} disabled={busy || recording!=='idle'} value={apiKey} onChange={e=>setApiKey(e.target.value.trim())}/></label><label className="check"><input type="checkbox" disabled={busy || recording!=='idle'} checked={freePlan} onChange={e=>setFreePlan(e.target.checked)}/> I use Groq Free, without paid billing.</label><small>Audio or transcript is sent directly to Groq only after confirmation. NotePilot never stores the key. Free quotas may interrupt long recordings. <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">Get a free key</a>.</small></>}
     </div>
   const visible = entries.filter(item => (view === 'Trash' ? item.deleted : !item.deleted && (view !== 'Favorites' || item.favorite)) &&
@@ -255,7 +267,7 @@ function App() {
       <div className="brand"><span><AudioLines size={22}/></span><b>NotePilot</b></div>
       <button className="primary new" disabled={!ready || busy || recording !== 'idle'} onClick={newSession}><Plus size={18}/> New session</button>
       <nav>{(['All sessions','Favorites','Trash','Account'] as const).map((name,index) => { const Icon = [FileText,Star,Trash2,FileText][index]; return <button key={name} disabled={busy || recording !== 'idle'} className={view===name?'selected':''} onClick={() => { show(name); search(''); notify('') }}><Icon size={17}/>{name}</button> })}</nav>
-      <div className="rail-bottom"><button onClick={() => setDark(!dark)}><Moon size={17}/> {dark?'Light appearance':'Dark appearance'}</button><small>{provider==='groq'?'Online AI requires your permission':'Media stays in this browser'}</small></div>
+      <div className="rail-bottom"><button onClick={() => setDark(!dark)}><Moon size={17}/> {dark?'Light appearance':'Dark appearance'}</button><small>{provider==='groq'?'Online AI requires your permission':provider==='machine'?'AI stays on this device':'Media stays in this browser'}</small></div>
     </aside>
     <main>
       <header className="top"><span>Workspace <span className="crumb">/</span> {view}</span><span className="status"><i/> Local workspace</span></header>
@@ -267,7 +279,7 @@ function App() {
         <section className="card setup">
           <h2>{input}</h2>
           {aiSettings}
-          {input !== 'Paste transcript' && <div className="controls"><label>Quality mode<select aria-label="Transcription quality mode" disabled={busy || recording!=='idle' || provider==='groq'} value={qualityMode} onChange={e=>{const next=e.target.value as typeof qualityMode;setQualityMode(next);setModel(next==='fast'?'tiny':next==='accurate'?(language==='english'?'parakeet':'base'):'small')}}><option value="fast">Fast · Tiny (lower accuracy)</option><option value="accurate">Accurate · Parakeet (English) / Base</option><option value="multilingual">Multilingual · Small (slow on CPU)</option></select></label><label>Language<select disabled={busy || recording!=='idle'} value={language} onChange={e=>{setLanguage(e.target.value);if(e.target.value!=='english'&&model==='parakeet')setModel('small')}}><option value="english">English</option>{provider==='groq' && <option value="">Auto-detect / mixed (experimental)</option>}<option value="telugu">Telugu (experimental)</option><option value="hindi">Hindi (experimental)</option></select></label><label>Speech model<select disabled={busy || recording!=='idle' || provider==='groq'} value={model} onChange={e=>{setModel(e.target.value);if(e.target.value==='parakeet')setLanguage('english');setQualityMode(e.target.value==='tiny'?'fast':e.target.value==='small'?'multilingual':'accurate')}}><option value="parakeet">Parakeet (English, accurate)</option><option value="tiny">Tiny</option><option value="base">Base</option><option value="small">Small (higher resource use)</option><option value="large-v3-turbo">Large-v3 Turbo (experimental; large download)</option></select></label></div>}
+          {input !== 'Paste transcript' && <div className="controls"><label>Quality mode<select aria-label="Transcription quality mode" disabled={busy || recording!=='idle' || provider!=='local'} value={qualityMode} onChange={e=>{const next=e.target.value as typeof qualityMode;setQualityMode(next);setModel(next==='fast'?'tiny':next==='accurate'?(language==='english'?'parakeet':'base'):'small')}}><option value="fast">Fast · Tiny (lower accuracy)</option><option value="accurate">Accurate · Parakeet (English) / Base</option><option value="multilingual">Multilingual · Small (slow on CPU)</option></select></label><label>Language<select disabled={busy || recording!=='idle' || provider==='machine'} value={language} onChange={e=>{setLanguage(e.target.value);if(e.target.value!=='english'&&model==='parakeet')setModel('small')}}><option value="english">English</option>{provider==='groq' && <option value="">Auto-detect / mixed (experimental)</option>}<option value="telugu">Telugu (experimental)</option><option value="hindi">Hindi (experimental)</option></select></label><label>Speech model<select disabled={busy || recording!=='idle' || provider!=='local'} value={model} onChange={e=>{setModel(e.target.value);if(e.target.value==='parakeet')setLanguage('english');setQualityMode(e.target.value==='tiny'?'fast':e.target.value==='small'?'multilingual':'accurate')}}><option value="parakeet">Parakeet (English, accurate)</option><option value="tiny">Tiny</option><option value="base">Base</option><option value="small">Small (higher resource use)</option><option value="large-v3-turbo">Large-v3 Turbo (experimental; large download)</option></select></label></div>}
           {input === 'Paste transcript' ? <><textarea aria-label="Transcript" placeholder="Paste your transcript here…" value={paste} maxLength={250000} onChange={e=>setPaste(e.target.value)}/><button className="primary" disabled={!paste.trim()} onClick={() => { const item=empty(); item.title='Imported transcript'; item.segments=paste.trim().split(/\n+/).filter(line=>line.trim()).map(text=>({start:0,end:0,text:text.trim()})); update(item); open(item.id); setPaste('') }}>Create session</button></> :
           input === 'Upload media' ? <label className="upload"><Upload size={26}/> Select audio or video · Up to 100 MB and 60 minutes<input type="file" accept="audio/*,video/*,.m4a,.mov" disabled={busy} onChange={e=>{ const file=e.target.files?.[0]; if(file) void processMedia(file,file.name.slice(0,160)) }}/></label> :
           <>{input === 'Microphone' && <div className="controls"><label>Input device<select value={device} onChange={e=>setDevice(e.target.value)}><option value="">System default</option>{devices.map(item=><option key={item.deviceId} value={item.deviceId}>{item.label || 'Microphone'}</option>)}</select></label><button onClick={async()=>{ try{const s=await capture('mic',''); s.getTracks().forEach(t=>t.stop()); setDevices((await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput' && d.deviceId))}catch(cause){error(cause)} }}>Find microphones</button></div>}
@@ -277,13 +289,13 @@ function App() {
       </> : view === 'Workspace' && entry ? <>
         <input className="title" aria-label="Session name" value={entry.title} readOnly={busy} maxLength={160} onChange={e=>update({...entry,title:e.target.value})}/>
         <p className="lead">{new Date(entry.created).toLocaleDateString()} · {entry.duration ? clock(entry.duration) : 'Untimed transcript'}</p>
-        {audioUrl && <audio ref={audio} src={audioUrl} controls/>}
+        {audioUrl && <><audio ref={audio} src={audioUrl} controls/>{compatibilityPlayback && <small>Compatible playback copy. Original recording is retained for retry.</small>}</>}
         {aiSettings}
         <div className="controls"><label>Tags<input aria-label="Tags" value={entry.tags ?? ''} disabled={busy} onChange={e=>update({...entry,tags:e.target.value})}/></label><button disabled={busy} onClick={()=>update({...entry,favorite:!entry.favorite})}><Star size={16} fill={entry.favorite?'currentColor':'none'}/> {entry.favorite?'Favorited':'Favorite'}</button>
         <button disabled={busy} onClick={()=>{update({...entry,deleted:!entry.deleted});show(entry.deleted?'All sessions':'Trash')}}>{entry.deleted?'Restore':'Move to trash'}</button>
-        {entry.deleted && <button onClick={async()=>{ if(confirm('Permanently delete this session and its local audio?')) { await del('media:'+entry.id); list(items=>items.filter(i=>i.id!==entry.id)); show('Trash') } }}>Delete permanently</button>}
-        {audioUrl && <label>Retry language<select aria-label="Retry language" value={language} disabled={busy} onChange={e=>{setLanguage(e.target.value);if(e.target.value!=='english'&&model==='parakeet')setModel('small')}}><option value="english">English</option>{provider==='groq' && <option value="">Auto-detect / mixed (experimental)</option>}<option value="telugu">Telugu (experimental)</option><option value="hindi">Hindi (experimental)</option></select></label>}
-        {audioUrl && <label>Retranscription model<select aria-label="Retry with model" value={model} disabled={busy || provider==='groq'} onChange={e=>{setModel(e.target.value);if(e.target.value==='parakeet')setLanguage('english');setQualityMode(e.target.value==='tiny'?'fast':e.target.value==='small'?'multilingual':'accurate')}}><option value="parakeet">Parakeet (English, accurate)</option><option value="tiny">Fast · Tiny</option><option value="base">Accurate · Base</option><option value="small">Multilingual · Small</option><option value="large-v3-turbo">Large-v3 Turbo (experimental; large download)</option></select></label>}
+        {entry.deleted && <button onClick={async()=>{ if(confirm('Permanently delete this session and its local audio?')) { await del('media:'+entry.id); await del('media-playback:'+entry.id); list(items=>items.filter(i=>i.id!==entry.id)); show('Trash') } }}>Delete permanently</button>}
+        {audioUrl && <label>Retry language<select aria-label="Retry language" value={language} disabled={busy || provider==='machine'} onChange={e=>{setLanguage(e.target.value);if(e.target.value!=='english'&&model==='parakeet')setModel('small')}}><option value="english">English</option>{provider==='groq' && <option value="">Auto-detect / mixed (experimental)</option>}<option value="telugu">Telugu (experimental)</option><option value="hindi">Hindi (experimental)</option></select></label>}
+        {audioUrl && <label>Retranscription model<select aria-label="Retry with model" value={model} disabled={busy || provider!=='local'} onChange={e=>{setModel(e.target.value);if(e.target.value==='parakeet')setLanguage('english');setQualityMode(e.target.value==='tiny'?'fast':e.target.value==='small'?'multilingual':'accurate')}}><option value="parakeet">Parakeet (English, accurate)</option><option value="tiny">Fast · Tiny</option><option value="base">Accurate · Base</option><option value="small">Multilingual · Small</option><option value="large-v3-turbo">Large-v3 Turbo (experimental; large download)</option></select></label>}
         {audioUrl && <button disabled={busy} onClick={async()=>{try{const blob=await get<Blob>('media:'+entry.id); if(blob && (!entry.segments.length || confirm('Replace the current transcript and generated notes?'))) void processMedia(blob,entry.title,entry)}catch(cause){error(cause)}}}>Retry transcription</button>}
         <label>Export format<select value={format} onChange={e=>setFormat(e.target.value)}>{['Markdown','TXT','JSON','SRT','VTT','PDF','DOCX'].map(f=><option key={f}>{f}</option>)}</select></label><button onClick={()=>exportEntry(entry)}><Download size={16}/> Export</button></div>
         {blocked && <div role="alert" className="notice"><strong>{entry.transcriptionIssue || quality?.blocking?'Transcript quality warning.':'Review transcription before generating notes.'}</strong> {[entry.transcriptionIssue,...(quality?.warnings??[])].filter(Boolean).join(' ')} Compare with original audio; retry or edit any incorrect words. Notes generation requires a usable, reviewed transcript. {(needsAudioReview || entry.transcriptionIssue) && (!quality?.blocking || repetitionOnly && audioUrl) && <button disabled={busy} onClick={()=>{if(confirm('I checked the entire recording and corrected or confirmed the transcript, including any genuine repetitions.'))update({...entry,transcriptionIssue:undefined,transcriptReviewed:true})}}>Confirm reviewed transcript</button>}</div>}

@@ -9,7 +9,7 @@ self.onmessage=async({data}:MessageEvent<Input>)=>{
    self.postMessage({status:'Local 7B AI analyzing section '+(i+1)+' of '+chunks.length+'…'})
    const response=await fetch('http://127.0.0.1:8765/notes',{
     method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+data.key},
-    body:JSON.stringify({mode:data.mode,focus:data.focus,length:data.length,evidence:sources.map((s,i)=>'['+(i+1)+'] '+s.text).join('\n')}),
+    body:JSON.stringify({mode:data.mode,focus:data.focus,length:data.length,context:i?chunks[i-1].slice(-3).map(s=>s.text).join(' ').slice(-1000):'',evidence:sources.map((s,i)=>'['+(i+1)+'] '+s.text).join('\n')}),
     signal:AbortSignal.timeout(600000)
    })
    if(!response.ok)throw new Error('Local notes companion rejected the request (HTTP '+response.status+'). Check the companion and session token.')
