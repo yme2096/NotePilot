@@ -292,6 +292,33 @@ function App({identity,onSignOut}:{identity:string;onSignOut:()=>void}) {
     const title=prompt('Recording name',item.title)?.trim()
     if(title && title.length<=160)update({...item,title})
   }
+  async function importLegacy() {
+    // The pre-login workspace used global IndexedDB keys. Never assign ownership
+    // automatically: the signed-in user must explicitly confirm a copy-only import.
+    const old=await dbGet<Entry[]>('sessions')
+    if(!Array.isArray(old) || !old.length){notify('No legacy local recordings found in this browser.');return}
+    const existing=new Set(entries.map(e=>(e as Entry & {legacySourceId?:string}).legacySourceId).filter(Boolean))
+    const eligible=old.filter(item=>item && typeof item.id==='string'
+      && typeof item.title==='string' && Array.isArray(item.segments)
+      && item.outputs && typeof item.outputs==='object' && !existing.has(item.id))
+    if(!eligible.length){notify('All eligible legacy recordings are already copied.');return}
+    if(!confirm('Import '+eligible.length+' legacy recordings from this browser into '+identity+'? Only proceed if these recordings belong to you. This creates copies and leaves all original legacy audio and sessions untouched.'))return
+    const copies:Entry[]=[]
+    try {
+      for(const item of eligible){
+        const id=crypto.randomUUID()
+        const original=await dbGet<Blob>('media:'+item.id)
+        const playback=await dbGet<Blob>('media-playback:'+item.id)
+        if(original instanceof Blob)await set('media:'+id,original)
+        if(playback instanceof Blob)await set('media-playback:'+id,playback)
+        copies.push({...item,id,legacySourceId:item.id} as Entry)
+      }
+      const updated=[...copies,...entries]
+      await set('sessions',updated)
+      list(updated)
+      notify('Imported '+copies.length+' legacy recordings into this account. Originals remain untouched.')
+    }catch(cause){error(cause)}
+  }
   const saved = entries.filter(item => !item.deleted)
   return <div className="shell">
     <aside className="rail">
@@ -304,7 +331,7 @@ function App({identity,onSignOut}:{identity:string;onSignOut:()=>void}) {
       <header className="top"><span>Workspace <span className="crumb">/</span> {view}</span><span className="status"><i/> Local workspace</span></header>
       <div className="content">
       {message && <div role="status" className="notice">{message} {busy && <button onClick={() => { processingRun.current++; worker.current?.terminate(); worker.current=null; setBusy(false); notify('Processing cancelled. Original recording and previous saved work are preserved.') }}>Cancel</button>}</div>}
-      {view === 'Account' ? <Account onIdentity={value=>{if(!value)onSignOut()}} onImport={item=>{update(item);open(item.id)}}/> : view === 'New session' ? <>
+      {view === 'Account' ? <Account onImportLegacy={importLegacy} onIdentity={value=>{if(!value)onSignOut()}} onImport={item=>{update(item);open(item.id)}}/> : view === 'New session' ? <>
         <h1>New session</h1><p className="lead">Record, import or paste a transcript to start taking notes.</p>
         <div className="choices">{['Microphone','Browser tab','Upload media','Paste transcript'].map((label,index) => { const Icon = [Mic,Monitor,Upload,FileText][index]; return <button disabled={busy || recording !== 'idle'} key={label} className={input===label?'picked':''} onClick={() => choose(label)}><Icon size={22}/>{label}</button> })}</div>
         <section className="card setup">
@@ -347,7 +374,7 @@ function App({identity,onSignOut}:{identity:string;onSignOut:()=>void}) {
         {panel === 'Ask' && <><p>Find passages related to a question.</p><form className="controls" onSubmit={e=>{e.preventDefault(); if(question.trim()){setThread(items=>[...items,{question,segments:retrieve(entry.segments,question)}]);ask('')}}}><input aria-label="Question" placeholder="What did the speaker say about…" value={question} onChange={e=>ask(e.target.value)}/><button className="primary">Find passages</button></form>
           {thread.map((item,index)=><article key={index}><h3>{item.question}</h3>{item.segments.length ? item.segments.map((s,i)=><p key={i}>{cite(s)}</p>) : <p>No matching information in this transcript.</p>}</article>)}</>}
         </section>
-        {!busy && <Account onIdentity={value=>{if(!value)onSignOut()}} entry={entry} onImport={item=>{update(item);open(item.id)}}/>}
+        {!busy && <Account onImportLegacy={importLegacy} onIdentity={value=>{if(!value)onSignOut()}} entry={entry} onImport={item=>{update(item);open(item.id)}}/>}
       </> : <>
         <div className="heading"><div><h1>{view==='All sessions'?'Your sessions':view}</h1><p className="lead">Recordings, transcripts and notes in one place.</p></div><button className="primary" disabled={!ready} onClick={newSession}><Plus size={18}/> New session</button></div>
         {view==='All sessions' && <div className="stats"><div><FileText size={19}/><strong>{saved.length}</strong><span>Sessions</span></div><div><AudioLines size={19}/><strong>{clock(saved.reduce((sum,item)=>sum+item.duration,0))}</strong><span>Recorded time</span></div><div><Star size={19}/><strong>{saved.reduce((sum,item)=>sum+Object.keys(item.outputs).length,0)}</strong><span>Notes saved</span></div></div>}
