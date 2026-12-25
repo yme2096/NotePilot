@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -33,16 +34,19 @@ class Workspace {
     private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder(11);
     private final boolean secure;
     private final String origin;
+    private final boolean googleEnabled;
     private long window;
     private int attempts;
 
     Workspace(JdbcTemplate db, ObjectMapper json, CloudAI cloud, @Value("${notepilot.secure-cookie}") boolean secure,
-              @Value("${notepilot.origin}") String origin) {
+              @Value("${notepilot.origin}") String origin,
+              @Value("${notepilot.google.enabled:false}") boolean googleEnabled) {
         this.cloud = cloud;
         this.db = db;
         this.json = json;
         this.secure = secure;
         this.origin = origin;
+        this.googleEnabled = googleEnabled;
     }
 
     record Credentials(String email, String password) {}
@@ -77,15 +81,75 @@ class Workspace {
         String email = validate(request);
         List<Account> found = db.query("select id,password_hash from account where email=?",
                 (rs, row) -> new Account(rs.getObject(1, UUID.class), rs.getString(2)), email);
-        if (found.isEmpty() || !passwords.matches(request.password(), found.getFirst().passwordHash())) {
+        if (found.isEmpty() || found.getFirst().passwordHash() == null || !passwords.matches(request.password(), found.getFirst().passwordHash())) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
         }
         startSession(found.getFirst().id(), response);
     }
 
+    @GetMapping("/auth/providers")
+    Map<String, Boolean> providers() {
+        return Map.of("google", googleEnabled);
+    }
+
     @GetMapping("/account")
     Map<String, String> account(@CookieValue(name=COOKIE, required=false) String token) {
-        return Map.of("email", db.queryForObject("select email from account where id=?", String.class, owner(token)));
+        UUID id = owner(token);
+        return Map.of(
+                "email", db.queryForObject("select email from account where id=?", String.class, id),
+                "googleLinked", Boolean.toString(Boolean.TRUE.equals(db.queryForObject(
+                        "select google_sub is not null from account where id=?", Boolean.class, id))));
+    }
+
+    @PostMapping("/auth/google/link")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void prepareGoogleLink(@CookieValue(name=COOKIE, required=false) String token,
+            HttpServletRequest request) {
+        checkOrigin(request);
+        if (!googleEnabled) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        UUID id = owner(token);
+        request.getSession(true).setAttribute("notepilot_google_link_account", id.toString());
+    }
+
+    void googleLogin(String sub, String email, HttpServletRequest request, HttpServletResponse response) {
+        if (!googleEnabled || sub == null || sub.isBlank() || sub.length() > 255
+                || email == null || email.length() > 254
+                || !email.toLowerCase(Locale.ROOT).matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+"))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Unverified Google identity");
+        String normalized = email.toLowerCase(Locale.ROOT);
+        HttpSession session = request.getSession(false);
+        Object linked = session == null ? null : session.getAttribute("notepilot_google_link_account");
+        UUID id;
+        if (linked != null) {
+            session.removeAttribute("notepilot_google_link_account");
+            try { id = UUID.fromString(linked.toString()); }
+            catch (IllegalArgumentException bad) { throw new ResponseStatusException(HttpStatus.FORBIDDEN); }
+            String existing = db.queryForObject("select email from account where id=?", String.class, id);
+            if (!normalized.equals(existing))
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Google and account emails must match");
+            try {
+                if (db.update("update account set google_sub=? where id=? and (google_sub is null or google_sub=?)",
+                        sub, id, sub) != 1)
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Google identity already differs");
+            } catch (DuplicateKeyException conflict) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Google identity already linked");
+            }
+        } else {
+            List<UUID> existing = db.query("select id from account where google_sub=?",
+                    (rs, row) -> rs.getObject(1, UUID.class), sub);
+            if (!existing.isEmpty()) id = existing.getFirst();
+            else {
+                id = UUID.randomUUID();
+                try {
+                    db.update("insert into account(id,email,password_hash,google_sub) values(?,?,null,?)",
+                            id, normalized, sub);
+                } catch (DuplicateKeyException conflict) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "Existing email/password account: sign in and connect Google from the account page");
+                }
+            }
+        }
+        startSession(id, response);
     }
 
     @PostMapping("/logout")
