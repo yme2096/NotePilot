@@ -389,18 +389,41 @@ function App({identity,onSignOut}:{identity:string;onSignOut:()=>void}) {
 function AuthenticatedApp(){
   const [identity,setIdentity]=useState<string|null>(null)
   const [checking,setChecking]=useState(true)
+  const channel=useRef<BroadcastChannel|null>(null)
+  const changeIdentity=(email:string|null)=>{
+    setIdentity(email)
+    channel.current?.postMessage('authentication-changed')
+  }
   useEffect(()=>{
     let live=true
-    fetch('/api/v1/account',{credentials:'same-origin',cache:'no-store'})
-      .then(async response=>response.ok?(await response.json()).email:null)
-      .then(email=>{if(live)setIdentity(email)})
-      .catch(()=>{if(live)setIdentity(null)})
-      .finally(()=>{if(live)setChecking(false)})
-    return ()=>{live=false}
+    const bus=new BroadcastChannel('notepilot-account-session')
+    channel.current=bus
+    async function verify(){
+      try {
+        const response=await fetch('/api/v1/account',{
+          credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)
+        })
+        if(!live)return
+        if(response.ok) {
+          const profile=await response.json() as {email:string}
+          if(typeof profile.email==='string')setIdentity(profile.email)
+        } else if(response.status===401 || response.status===403) setIdentity(null)
+      } catch { /* Keep existing work during temporary network loss; backend rejects expired sessions. */ }
+    }
+    bus.onmessage=()=>{void verify()}
+    const onFocus=()=>{void verify()}
+    window.addEventListener('focus',onFocus)
+    const timer=window.setInterval(()=>void verify(),20000)
+    void verify().finally(()=>{if(live)setChecking(false)})
+    return ()=>{
+      live=false;window.clearInterval(timer)
+      window.removeEventListener('focus',onFocus);bus.close()
+      if(channel.current===bus)channel.current=null
+    }
   },[])
   if(checking)return <main>Checking account…</main>
-  if(!identity)return <main className="content"><h1>NotePilot</h1><p>Sign in to access your personal recordings.</p><Account onIdentity={setIdentity} onImport={()=>{}}/></main>
-  return <App key={identity} identity={identity} onSignOut={()=>setIdentity(null)}/>
+  if(!identity)return <main className="content"><h1>NotePilot</h1><p>Sign in to access your personal recordings.</p><Account onIdentity={value=>changeIdentity(value||null)} onImport={()=>{}}/></main>
+  return <App key={identity} identity={identity} onSignOut={()=>changeIdentity(null)}/>
 }
 createRoot(document.getElementById('root')!).render(<StrictMode><AuthenticatedApp/></StrictMode>)
 
