@@ -38,6 +38,7 @@ jobs:
         run: |
           curl -fSL --retry 3 https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav -o /tmp/notepilot-public-jfk.wav
           ffmpeg -hide_banner -loglevel error -y -i /tmp/notepilot-public-jfk.wav -ac 1 -ar 16000 -c:a pcm_s16le /tmp/notepilot-test-16k.wav
+          ffmpeg -hide_banner -loglevel error -y -i /tmp/notepilot-public-jfk.wav -c:a aac -b:a 96k -vn /tmp/notepilot-public-jfk.m4a
       - name: Actual Groq Whisper Large-v3 and GPT-OSS 120B acceptance
         run: node scripts/real-groq-acceptance.mjs
       - name: Diagnostics on failure (no secrets or transcripts)
