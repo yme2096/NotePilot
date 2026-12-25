@@ -7,6 +7,10 @@ const page = await browser.newPage({serviceWorkers:'block'})
 // Optional local mirror of exactly the pinned model files for offline QA.
 if(process.env.PARAKEET_MODEL_MIRROR) await page.context().route('https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/**',route=>route.fulfill({status:307,headers:{location:process.env.PARAKEET_MODEL_MIRROR+'/'+new URL(route.request().url()).pathname.split('/').pop(),'access-control-allow-origin':'*'}}))
 page.setDefaultTimeout(20000)
+// This static-build browser suite mocks identity only; real sessions/authorization
+// are checked against Spring Boot and PostgreSQL in api-smoke.mjs.
+await page.route('**/api/v1/account',route=>route.fulfill({status:200,json:{email:'browser-contract@example.test'}}))
+page.on('dialog',dialog=>dialog.accept())
 const button = name => page.getByRole('button',{name,exact:true}).first()
 const status = page.getByRole('status')
 const title = 'Release test'
@@ -70,9 +74,14 @@ try {
   releaseReload()
   await page.unroute(model,stallDuringReload)
   await page.getByRole('button',{name:/notepilot-release-test\.wav/}).click()
-  await page.getByLabel('AI processing').selectOption('local')
+  // Cloud recovery uses a controlled transcript response: this test asserts
+  // persistence and recovery, never acoustic word accuracy (real Groq runs separately).
+  await page.getByLabel('AI processing').selectOption('groq')
+  const recovered='The sample recording is preserved when an interrupted transcription is retried and the recovered transcript remains available after refreshing the application.'
+  await page.route('**/api/v1/ai/transcribe',route=>route.fulfill({status:200,json:{segments:[{start:0,end:10,text:recovered}]}}))
   await retry.click()
-  await status.filter({hasText:'Transcript ready.'}).waitFor({timeout:240000})
+  await status.filter({hasText:'Transcript ready.'}).waitFor({timeout:60000})
+  assert.equal(await page.getByRole('textbox',{name:'Transcript segment 1'}).inputValue(),recovered)
   console.log('PASS: model failure, cancellation, refresh during retry and recovery from the original saved audio.')
 
   await newSession('Paste transcript')
