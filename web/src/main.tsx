@@ -20,10 +20,8 @@ function App() {
   const [consent, agree] = useState(false)
   const [language, setLanguage] = useState('english')
   const [model, setModel] = useState('parakeet')
-  const [provider,setProvider] = useState<'local'|'groq'|'machine'>('local')
-  const [apiKey,setApiKey] = useState('')
+  const [provider,setProvider] = useState<'local'|'groq'|'machine'>('groq')
   const [companionToken,setCompanionToken] = useState('')
-  const [freePlan,setFreePlan] = useState(false)
   const [qualityMode,setQualityMode] = useState<'fast'|'accurate'|'multilingual'>('accurate')
   const [device, setDevice] = useState('')
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
@@ -106,13 +104,14 @@ function App() {
       }
       if (run !== processingRun.current) return
       current.duration = buffer.length / 16000
+      if (provider==='groq' && current.duration > 600) throw new Error('Cloud demo supports up to 10-minute English recordings. Original media is saved.')
       if (!previous) update({...current})
-      if (provider==='groq' && (!freePlan || !apiKey.trim() || !confirm('Send this recording to Groq for speech recognition? Use only a Free-plan account; no paid fallback. Your original recording remains saved locally.'))) {
-        notify('Cloud transcription not authorized. Original recording saved; configure the Free plan or retry locally.')
+      if (provider==='groq' && !confirm('Send this audio to Groq Free through the NotePilot server for English speech recognition? Your original recording stays saved in this browser.')) {
+        notify('Cloud transcription not authorized. Original recording is preserved for later retry.')
         setBusy(false); return
       }
       notify(provider==='machine'?'Preparing local CPU Whisper Large-v3…':provider==='groq'?'Preparing Groq speech recognition…':model==='parakeet'?'Loading accurate English recognition…':'Loading local Whisper model…')
-      const job = provider==='machine'?new Worker(new URL('./local-transcribe.worker.ts',import.meta.url),{type:'module'}):provider==='groq' ? new Worker(new URL('./groq-transcribe.worker.ts',import.meta.url),{type:'module'}) :
+      const job = provider==='machine'?new Worker(new URL('./local-transcribe.worker.ts',import.meta.url),{type:'module'}):provider==='groq' ? new Worker(new URL('./cloud-transcribe.worker.ts',import.meta.url),{type:'module'}) :
         model==='parakeet'?new Worker(new URL('./parakeet.worker.ts',import.meta.url),{type:'module'}):new Worker(new URL('./transcribe.worker.ts', import.meta.url), {type:'module'})
       worker.current = job
       function complete(message: string) {
@@ -143,7 +142,7 @@ function App() {
           complete(issue ? 'Transcript needs review: ' + issue : 'Transcript ready.')
         }
       }
-      job.postMessage({audio:buffer, model:'onnx-community/whisper-' + model, language, ...(provider==='groq'?{key:apiKey}:provider==='machine'?{key:companionToken}:{})}, [buffer.buffer])
+      job.postMessage({audio:buffer, model:'onnx-community/whisper-' + model, language, ...(provider==='machine'?{key:companionToken}:{})}, [buffer.buffer])
     } catch (cause) { if (run === processingRun.current) { error(cause); setBusy(false) } }
   }
   async function startRecording() {
@@ -211,22 +210,25 @@ function App() {
     }
     window.addEventListener('message',receive)
     return () => window.removeEventListener('message',receive)
-  }, [ready,busy,recording,language,model,provider,apiKey,freePlan,companionToken])
+  }, [ready,busy,recording,language,model,provider,companionToken])
 
   function writeNotes(item: Entry) {
     const report = assessTranscript(item.segments,item.duration)
     if (blocked || (report.blocking && !item.transcriptReviewed) || item.transcriptionIssue) { notify('AI notes blocked: ' + [item.transcriptionIssue,...report.warnings].filter(Boolean).join(' ') + ' Review the audio, edit the transcript, or retry transcription.'); return }
     const passages = item.segments.filter(segment=>segment.text.trim())
     const transcript = passages.map(cite).join('\n')
+    if (provider==='groq' && transcript.length > 40000) {
+      notify('Cloud demo notes support shorter transcripts (up to 10 minutes). Previous notes are safe.');return
+    }
     if (transcript.length > 120_000) {
       notify('This local AI run exceeds 120,000 transcript characters. Split into shorter sessions; the original recording is safe.')
       return
     }
-    if(provider==='groq' && (!freePlan || !apiKey.trim() || !confirm('Send the transcript to Groq to generate AI notes? Use only your Free-plan account; no paid fallback.'))) {
+    if(provider==='groq' && !confirm('Send this transcript to Groq Free through the NotePilot server to generate AI '+mode+'?')) {
       notify('Cloud notes not authorized. Previous notes remain intact.'); return
     }
     if(provider==='machine' && !companionToken.trim()) {notify('Start the local notes companion and enter its session token. Previous notes remain intact.');return}
-    const job = provider==='machine'?new Worker(new URL('./local-notes.worker.ts',import.meta.url),{type:'module'}):provider==='groq'?new Worker(new URL('./groq-notes.worker.ts',import.meta.url),{type:'module'}):
+    const job = provider==='machine'?new Worker(new URL('./local-notes.worker.ts',import.meta.url),{type:'module'}):provider==='groq'?new Worker(new URL('./cloud-notes.worker.ts',import.meta.url),{type:'module'}):
       new Worker(new URL('./generate.worker.ts',import.meta.url),{type:'module'})
     worker.current = job
     setBusy(true)
@@ -253,11 +255,11 @@ function App() {
         finish((provider==='groq'?'Groq':'Local')+' AI draft ready. Review required; not verified against audio.')
       }
     }
-    job.postMessage({text:transcript,mode:targetMode,focus,length,...(provider==='groq'?{key:apiKey}:provider==='machine'?{key:companionToken}:{})})
+    job.postMessage({text:transcript,mode:targetMode,focus,length,...(provider==='machine'?{key:companionToken}:{})})
   }
-  const aiSettings = <div className="controls"><label>AI processing<select aria-label="AI processing" disabled={busy || recording!=='idle'} value={provider} onChange={e=>{const next=e.target.value as typeof provider;setProvider(next);if(next==='machine'||next==='local'&&!language)setLanguage('english')}}><option value="local">Private · browser local (AI notes experimental)</option><option value="machine">Private · CPU Large-v3 + 7B notes</option><option value="groq">Online · Groq Free (bring your own key)</option></select></label>
+  const aiSettings = <div className="controls"><label>AI processing<select aria-label="AI processing" disabled={busy || recording!=='idle'} value={provider} onChange={e=>{const next=e.target.value as typeof provider;setProvider(next);if(next==='machine'||next==='local'&&!language)setLanguage('english')}}><option value="groq">Online AI · Groq Free (recommended; no installs)</option><option value="local">Advanced · browser-local experimental</option><option value="machine">Advanced · optional CPU companion</option></select></label>
     {provider==='machine' && <><label>Companion session token<input type="password" autoComplete="off" value={companionToken} onChange={e=>setCompanionToken(e.target.value.trim())} disabled={busy}/></label><small>Start the free CPU AI companion on this computer. Audio and transcript are sent only to its loopback address; nothing leaves this device. <a href="https://github.com/yme2096/NotePilot/blob/fix/transcription-notes-quality/AI_PROVIDER_CHECKPOINT.md" target="_blank" rel="noreferrer">Local setup</a>. No paid API.</small></>}
-    {provider==='groq' && <><label>Groq API key (session only)<input type="password" autoComplete="off" spellCheck={false} disabled={busy || recording!=='idle'} value={apiKey} onChange={e=>setApiKey(e.target.value.trim())}/></label><label className="check"><input type="checkbox" disabled={busy || recording!=='idle'} checked={freePlan} onChange={e=>setFreePlan(e.target.checked)}/> I use Groq Free, without paid billing.</label><small>Audio or transcript is sent directly to Groq only after confirmation. NotePilot never stores the key. Free quotas may interrupt long recordings. <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">Get a free key</a>.</small></>}
+    {provider==='groq' && <small>English demo: 5–10 minutes. Groq Free is configured securely on the NotePilot server. Sign in; audio and transcripts are sent only after separate consent. Free-tier limits apply. No key, Python, or local model download is needed.</small>}
     </div>
   const visible = entries.filter(item => (view === 'Trash' ? item.deleted : !item.deleted && (view !== 'Favorites' || item.favorite)) &&
     [item.title,item.tags ?? '',...item.segments.map(s=>s.text)].some(text=>text.toLowerCase().includes(query.toLowerCase())))
@@ -281,7 +283,7 @@ function App() {
           {aiSettings}
           {input !== 'Paste transcript' && <div className="controls"><label>Quality mode<select aria-label="Transcription quality mode" disabled={busy || recording!=='idle' || provider!=='local'} value={qualityMode} onChange={e=>{const next=e.target.value as typeof qualityMode;setQualityMode(next);setModel(next==='fast'?'tiny':next==='accurate'?(language==='english'?'parakeet':'base'):'small')}}><option value="fast">Fast · Tiny (lower accuracy)</option><option value="accurate">Accurate · Parakeet (English) / Base</option><option value="multilingual">Multilingual · Small (slow on CPU)</option></select></label><label>Language<select disabled={busy || recording!=='idle' || provider==='machine'} value={language} onChange={e=>{setLanguage(e.target.value);if(e.target.value!=='english'&&model==='parakeet')setModel('small')}}><option value="english">English</option>{provider==='groq' && <option value="">Auto-detect / mixed (experimental)</option>}<option value="telugu">Telugu (experimental)</option><option value="hindi">Hindi (experimental)</option></select></label><label>Speech model<select disabled={busy || recording!=='idle' || provider!=='local'} value={model} onChange={e=>{setModel(e.target.value);if(e.target.value==='parakeet')setLanguage('english');setQualityMode(e.target.value==='tiny'?'fast':e.target.value==='small'?'multilingual':'accurate')}}><option value="parakeet">Parakeet (English, accurate)</option><option value="tiny">Tiny</option><option value="base">Base</option><option value="small">Small (higher resource use)</option><option value="large-v3-turbo">Large-v3 Turbo (experimental; large download)</option></select></label></div>}
           {input === 'Paste transcript' ? <><textarea aria-label="Transcript" placeholder="Paste your transcript here…" value={paste} maxLength={250000} onChange={e=>setPaste(e.target.value)}/><button className="primary" disabled={!paste.trim()} onClick={() => { const item=empty(); item.title='Imported transcript'; item.segments=paste.trim().split(/\n+/).filter(line=>line.trim()).map(text=>({start:0,end:0,text:text.trim()})); update(item); open(item.id); setPaste('') }}>Create session</button></> :
-          input === 'Upload media' ? <label className="upload"><Upload size={26}/> Select audio or video · Up to 100 MB and 60 minutes<input type="file" accept="audio/*,video/*,.m4a,.mov" disabled={busy} onChange={e=>{ const file=e.target.files?.[0]; if(file) void processMedia(file,file.name.slice(0,160)) }}/></label> :
+          input === 'Upload media' ? <label className="upload"><Upload size={26}/> Select audio or video · Cloud demo up to 10 minutes<input type="file" accept="audio/*,video/*,.m4a,.mov" disabled={busy} onChange={e=>{ const file=e.target.files?.[0]; if(file) void processMedia(file,file.name.slice(0,160)) }}/></label> :
           <>{input === 'Microphone' && <div className="controls"><label>Input device<select value={device} onChange={e=>setDevice(e.target.value)}><option value="">System default</option>{devices.map(item=><option key={item.deviceId} value={item.deviceId}>{item.label || 'Microphone'}</option>)}</select></label><button onClick={async()=>{ try{const s=await capture('mic',''); s.getTracks().forEach(t=>t.stop()); setDevices((await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput' && d.deviceId))}catch(cause){error(cause)} }}>Find microphones</button></div>}
           <label className="check"><input type="checkbox" checked={consent} disabled={recording!=='idle'} onChange={e=>agree(e.target.checked)}/> I have permission to record this session.</label>
           {recording === 'idle' ? <button className="primary" disabled={!consent || busy} onClick={startRecording}><Mic size={16}/> Start recording</button> : <div className="controls"><strong aria-live="polite" className="recording">{recording === 'paused' ? 'Paused' : '● Recording'} · {clock(seconds)}</strong><button onClick={() => { if (recording==='paused') { recorder.current?.resume(); record('recording') } else { recorder.current?.pause(); record('paused') } }}>{recording==='paused'?<Play size={15}/>:<Pause size={15}/>} {recording==='paused'?'Resume':'Pause'}</button><button onClick={()=>recorder.current?.stop()}><Square size={15}/> Stop</button></div>}</>}
