@@ -49,6 +49,7 @@ final class CloudAI {
         if (!new String(bytes, 4, 4, StandardCharsets.US_ASCII).equals("ftyp"))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only an authentic M4A/MP4 recording is supported.");
         int seconds = mp4DurationSeconds(bytes);
+        if (seconds == 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "M4A duration could not be verified.");
         if (seconds < 1 || seconds > 600)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "M4A recording must be 10 minutes or shorter.");
         limiter.reserveAudio(Math.max(10, seconds + 2));
