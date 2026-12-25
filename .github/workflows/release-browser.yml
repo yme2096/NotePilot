@@ -4,6 +4,9 @@ on:
     branches: ['qa/automated-extension-audio', main]
   pull_request:
     paths: ['web/src/**', 'web/test/release-browser.mjs', '.github/workflows/release-browser.yml']
+concurrency:
+  group: '${{ github.workflow }}-${{ github.ref }}'
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
