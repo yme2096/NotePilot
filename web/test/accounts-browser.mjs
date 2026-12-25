@@ -86,7 +86,7 @@ try{
     })
   },legacyId)
   await register(a)
-  assert.equal(await btn('Legacy-unassigned').count(),0)
+  assert.equal(await page.getByRole('button',{name:/Legacy-unassigned/}).count(),0)
   await btn('Account').click()
   await btn('Import legacy local recordings (copy only)').click()
   assert.equal(await btn('Legacy-unassigned').count(),0,'declined legacy import must not auto-assign')
@@ -114,7 +114,7 @@ try{
   await pasteSession(title,secret,notes)
   await library()
   promptValue='Renamed A recording'
-  await btn('Rename').last().click()
+  await page.locator('.library .controls').filter({has:page.getByRole('button',{name:/Private recording A/})}).getByRole('button',{name:'Rename'}).click()
   await page.getByRole('button',{name:/Renamed A recording/}).waitFor()
   await page.getByRole('button',{name:/Renamed A recording/}).click()
   await btn('Notes').click()
@@ -156,11 +156,11 @@ try{
   assert.equal(await page.getByRole('button',{name:/Private recording B/}).count(),0)
   await page.getByRole('button',{name:/Renamed A recording/}).waitFor()
   deleteAllowed=false
-  await btn('Delete').last().click()
+  await page.locator('.library .controls').filter({has:page.getByRole('button',{name:/Renamed A recording/})}).getByRole('button',{name:'Delete'}).click()
   assert.equal((await api('/recordings')).data.some(item=>item.id===recordingId),true,
     'cancelled deletion must retain cloud record')
   deleteAllowed=true
-  await btn('Delete').last().click()
+  await page.locator('.library .controls').filter({has:page.getByRole('button',{name:/Renamed A recording/})}).getByRole('button',{name:'Delete'}).click()
   await page.getByText('Recording deleted.').waitFor()
   assert.equal((await api('/recordings')).data.some(item=>item.id===recordingId),false)
   await page.reload()
