@@ -84,7 +84,7 @@ function App() {
     const run = ++processingRun.current
     notify('Decoding audio…')
     // Persist the original before decoding. Failed/cancelled retries never replace previous work.
-    let current: Entry = { ...(previous ?? empty()), title, duration: 0, segments: [], outputs: {}, staleOutputs:[], transcriptReviewed:false, transcriptionIssue: 'Transcription not completed. Retry using the original recording.' }
+    let current: Entry = previous ? {...previous} : { ...empty(), title, duration: 0, segments: [], outputs: {}, staleOutputs:[], transcriptReviewed:false, transcriptionIssue: 'Transcription not completed. Retry using the original recording.' }
     try {
       if (!blob.size || blob.size > maxBytes) throw new Error('Choose a media file between 1 byte and 100 MB.')
       if (!previous) {
