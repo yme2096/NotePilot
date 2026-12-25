@@ -64,6 +64,36 @@ try {
   assert.deepEqual(await (await request('/recordings',{cookie:owner.cookie})).json(),[recording])
   assert.equal((await request(route,{method:'PUT',body:recording,cookie:owner.cookie,requestOrigin:'https://example.test'})).status,403)
 
+  // Real backend security checks. These requests are rejected before contacting Groq.
+  const aiHeaders={Origin:origin,'X-AI-Consent':'true','Content-Type':'application/json'}
+  const invalidNotes=JSON.stringify({text:'',mode:'Detailed notes'})
+  const unauthorizedAi=await fetch(origin+'/api/v1/ai/notes',{
+    method:'POST',headers:aiHeaders,body:invalidNotes
+  })
+  assert.equal(unauthorizedAi.status,401,'Cloud AI must require a logged-in account')
+  const noConsent=await fetch(origin+'/api/v1/ai/notes',{
+    method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Cookie:owner.cookie},
+    body:invalidNotes
+  })
+  assert.equal(noConsent.status,403,'Cloud AI must require explicit transfer consent')
+  const invalidAi=await fetch(origin+'/api/v1/ai/notes',{
+    method:'POST',headers:{...aiHeaders,Cookie:owner.cookie},body:invalidNotes
+  })
+  assert.equal(invalidAi.status,400,'Cloud AI must reject empty transcript without inference')
+  const invalidUpload=new FormData()
+  invalidUpload.append('file',new Blob(['not pcm audio']), 'bad.wav')
+  const rejectedUpload=await fetch(origin+'/api/v1/ai/transcribe',{
+    method:'POST',headers:{Origin:origin,'X-AI-Consent':'true',Cookie:owner.cookie},body:invalidUpload
+  })
+  assert.equal(rejectedUpload.status,400,'Cloud AI must reject malformed WAV before inference')
+  const invalidM4a=new FormData()
+  invalidM4a.append('file',new Blob([new Uint8Array(128)]),'bad.m4a')
+  const rejectedM4a=await fetch(origin+'/api/v1/ai/transcribe-m4a',{
+    method:'POST',headers:{Origin:origin,'X-AI-Consent':'true',Cookie:owner.cookie},body:invalidM4a
+  })
+  assert.equal(rejectedM4a.status,400,'Cloud AI must reject malformed M4A before inference')
+  console.log('PASS: live Spring Boot AI route authentication, explicit consent and invalid audio rejection.')
+
   assert.equal((await request(route,{method:'DELETE',cookie:owner.cookie})).status,204)
   assert.deepEqual(await (await request('/recordings',{cookie:owner.cookie})).json(),[])
   const login = await request('/login',{method:'POST',body:owner.body})
@@ -82,6 +112,9 @@ try {
     const digest = createHash('sha256').update(token).digest('hex')
     const sql = "update account_session set expires_at = now() - interval '1 second' where token_hash = '" + digest + "'"
     const affected = execFileSync('docker',['compose','exec','-T','db','psql','-U','notepilot','-d','notepilot','-v','ON_ERROR_STOP=1','-c',sql],{encoding:'utf8'})
+    const quotaTable=execFileSync('docker',['compose','exec','-T','db','psql','-U','notepilot','-d','notepilot','-tAc',"select count(*) from information_schema.tables where table_name='ai_usage'"],{encoding:'utf8'})
+    assert.equal(quotaTable.trim(),'1','Persistent Groq quota table must exist')
+    console.log('PASS: PostgreSQL migration created durable Groq quota table.')
     assert.match(affected,/UPDATE 1/)
     assert.equal((await request('/account',{cookie})).status,401)
     console.log('PASS: expired session rejected by the backend.')
