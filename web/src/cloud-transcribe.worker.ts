@@ -79,8 +79,47 @@ async function run(audio: Float32Array, language: string) {
   })
 }
 
-self.onmessage=({data}:MessageEvent<{audio:Float32Array;language:string}>)=>{
-  void run(data.audio,data.language).catch(error=>{
+async function runM4a(file:Blob,language:string) {
+  if(language!=='english')throw new Error('Cloud interview demo supports English only.')
+  if(!file.size || file.size>10_000_000)throw new Error('M4A file exceeds the 10 MB cloud demo limit.')
+  self.postMessage({type:'status',message:'Uploading original M4A for secure server-side speech recognition…'})
+  const body=new FormData()
+  body.append('file',file,'recording.m4a')
+  let response:Response
+  try {
+    response=await fetch('/api/v1/ai/transcribe-m4a',{
+      method:'POST',body,credentials:'same-origin',
+      headers:{'X-AI-Consent':'true'},signal:AbortSignal.timeout(100_000)
+    })
+  }catch{throw new Error('Cloud M4A recognition timed out. Original recording preserved.')}
+  if(!response.ok){
+    if(response.status===401)throw new Error('Sign in to NotePilot before cloud transcription.')
+    if(response.status===403)throw new Error('Cloud consent or session rejected.')
+    if(response.status===429)throw new Error('Free-tier audio quota reached. Retry after the quota resets.')
+    if(response.status===400||response.status===413)throw new Error('M4A must be valid and no longer than ten minutes.')
+    throw new Error('Cloud recognition failed (HTTP '+response.status+').')
+  }
+  const result=await response.json()
+  if(!Array.isArray(result.segments)||!Number.isFinite(result.duration)||result.duration>600||result.duration<1)
+    throw new Error('Cloud returned an invalid M4A transcript or duration.')
+  const segments:Segment[]=result.segments.map((part:{text:unknown;start:unknown;end:unknown})=>{
+    if(typeof part.text!=='string'||typeof part.start!=='number'||typeof part.end!=='number'||
+       !Number.isFinite(part.start)||!Number.isFinite(part.end)||part.start<0||part.end<part.start)
+       throw new Error('Cloud returned invalid M4A timestamps.')
+    return {text:part.text,start:part.start,end:part.end}
+  })
+  self.postMessage({type:'chunk',segments,progress:100})
+  self.postMessage({type:'done',segments:segments.length,speechDetected:segments.length>0,
+    duration:result.duration,languageWarning:languageWarning(segments,language)})
+}
+
+self.onmessage=({data}:MessageEvent<{audio?:Float32Array;raw?:Blob;language:string}>)=>{
+  const action=data.raw ? runM4a(data.raw,data.language) : data.audio ?
+    run(data.audio,data.language) : Promise.reject(new Error('No audio was provided.'))
+  void action.catch(error=>{
     self.postMessage({type:'error',message:error instanceof Error?error.message:'Cloud transcription failed.'})
   })
 }
+// end
+/*
+*/
