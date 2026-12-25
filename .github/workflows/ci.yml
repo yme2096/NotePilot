@@ -29,7 +29,14 @@ jobs:
         run: |
           npm install --no-save --package-lock=false playwright@1.56.1
           npx playwright install --with-deps chromium
-          curl --fail --silent --show-error --location --retry 3 https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav -o /tmp/notepilot-test.wav
+          # Browser contract uses mocked transcription; use an offline deterministic PCM upload
+          # fixture, never treat this synthetic audio as an accuracy benchmark.
+          python3 - <<'PY'
+          import math,struct,wave
+          with wave.open('/tmp/notepilot-test.wav','wb') as out:
+              out.setnchannels(1);out.setsampwidth(2);out.setframerate(16000)
+              out.writeframes(b''.join(struct.pack('<h',int(5000*math.sin(2*math.pi*220*n/16000))) for n in range(16000*11)))
+          PY
           node test/groq-browser.mjs
       - name: Check unpacked extension startup and recording consent
         working-directory: web
