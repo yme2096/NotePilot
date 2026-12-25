@@ -120,6 +120,3 @@ self.onmessage=({data}:MessageEvent<{audio?:Float32Array;raw?:Blob;language:stri
     self.postMessage({type:'error',message:error instanceof Error?error.message:'Cloud transcription failed.'})
   })
 }
-// end
-/*
-*/
