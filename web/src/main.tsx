@@ -1,7 +1,7 @@
 import { pdfText } from './pdf-text'
 import { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { get, set, del } from 'idb-keyval'
+import { get as dbGet, set as dbSet, del as dbDel } from 'idb-keyval'
 import { AudioLines, Plus, Mic, Monitor, Upload, FileText, Star, Trash2, Search, Moon, Download, Square, Pause, Play } from 'lucide-react'
 import { capture, decode, decodeWithCompanion, pcmPlaybackWav, maxBytes, maxSeconds } from './media'
 import { assessTranscript, eligibleReplacement } from './transcription-quality'
@@ -10,7 +10,11 @@ import { Account } from './account'
 import './style.css'
 
 const empty = (): Entry => ({id:crypto.randomUUID(), title:'Untitled session', created:new Date().toISOString(), duration:0, segments:[], outputs:{}, favorite:false, deleted:false})
-function App() {
+function App({identity,onSignOut}:{identity:string;onSignOut:()=>void}) {
+  const storageKey=(key:string)=>'account:'+encodeURIComponent(identity)+':'+key
+  const get=<T,>(key:string)=>dbGet<T>(storageKey(key))
+  const set=(key:string,value:unknown)=>dbSet(storageKey(key),value)
+  const del=(key:string)=>dbDel(storageKey(key))
   const [entries, list] = useState<Entry[]>([])
   const [ready, setReady] = useState(false)
   const [active, select] = useState<string>()
@@ -300,7 +304,7 @@ function App() {
       <header className="top"><span>Workspace <span className="crumb">/</span> {view}</span><span className="status"><i/> Local workspace</span></header>
       <div className="content">
       {message && <div role="status" className="notice">{message} {busy && <button onClick={() => { processingRun.current++; worker.current?.terminate(); worker.current=null; setBusy(false); notify('Processing cancelled. Original recording and previous saved work are preserved.') }}>Cancel</button>}</div>}
-      {view === 'Account' ? <Account onImport={item=>{update(item);open(item.id)}}/> : view === 'New session' ? <>
+      {view === 'Account' ? <Account onIdentity={value=>{if(!value)onSignOut()}} onImport={item=>{update(item);open(item.id)}}/> : view === 'New session' ? <>
         <h1>New session</h1><p className="lead">Record, import or paste a transcript to start taking notes.</p>
         <div className="choices">{['Microphone','Browser tab','Upload media','Paste transcript'].map((label,index) => { const Icon = [Mic,Monitor,Upload,FileText][index]; return <button disabled={busy || recording !== 'idle'} key={label} className={input===label?'picked':''} onClick={() => choose(label)}><Icon size={22}/>{label}</button> })}</div>
         <section className="card setup">
@@ -343,7 +347,7 @@ function App() {
         {panel === 'Ask' && <><p>Find passages related to a question.</p><form className="controls" onSubmit={e=>{e.preventDefault(); if(question.trim()){setThread(items=>[...items,{question,segments:retrieve(entry.segments,question)}]);ask('')}}}><input aria-label="Question" placeholder="What did the speaker say about…" value={question} onChange={e=>ask(e.target.value)}/><button className="primary">Find passages</button></form>
           {thread.map((item,index)=><article key={index}><h3>{item.question}</h3>{item.segments.length ? item.segments.map((s,i)=><p key={i}>{cite(s)}</p>) : <p>No matching information in this transcript.</p>}</article>)}</>}
         </section>
-        {!busy && <Account entry={entry} onImport={item=>{update(item);open(item.id)}}/>}
+        {!busy && <Account onIdentity={value=>{if(!value)onSignOut()}} entry={entry} onImport={item=>{update(item);open(item.id)}}/>}
       </> : <>
         <div className="heading"><div><h1>{view==='All sessions'?'Your sessions':view}</h1><p className="lead">Recordings, transcripts and notes in one place.</p></div><button className="primary" disabled={!ready} onClick={newSession}><Plus size={18}/> New session</button></div>
         {view==='All sessions' && <div className="stats"><div><FileText size={19}/><strong>{saved.length}</strong><span>Sessions</span></div><div><AudioLines size={19}/><strong>{clock(saved.reduce((sum,item)=>sum+item.duration,0))}</strong><span>Recorded time</span></div><div><Star size={19}/><strong>{saved.reduce((sum,item)=>sum+Object.keys(item.outputs).length,0)}</strong><span>Notes saved</span></div></div>}
@@ -355,5 +359,21 @@ function App() {
     </main>
   </div>
 }
-createRoot(document.getElementById('root')!).render(<StrictMode><App/></StrictMode>)
+function AuthenticatedApp(){
+  const [identity,setIdentity]=useState<string|null>(null)
+  const [checking,setChecking]=useState(true)
+  useEffect(()=>{
+    let live=true
+    fetch('/api/v1/account',{credentials:'same-origin',cache:'no-store'})
+      .then(async response=>response.ok?(await response.json()).email:null)
+      .then(email=>{if(live)setIdentity(email)})
+      .catch(()=>{if(live)setIdentity(null)})
+      .finally(()=>{if(live)setChecking(false)})
+    return ()=>{live=false}
+  },[])
+  if(checking)return <main>Checking account…</main>
+  if(!identity)return <main className="content"><h1>NotePilot</h1><p>Sign in to access your personal recordings.</p><Account onIdentity={setIdentity} onImport={()=>{}}/></main>
+  return <App key={identity} identity={identity} onSignOut={()=>setIdentity(null)}/>
+}
+createRoot(document.getElementById('root')!).render(<StrictMode><AuthenticatedApp/></StrictMode>)
 
