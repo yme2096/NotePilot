@@ -15,6 +15,8 @@ jobs:
         working-directory: web
       - run: npm run build && npm test
         working-directory: web
+      - name: Validate local companion grounded-document schema
+        run: python3 scripts/test-local-notes.py
       - name: Build and start the deployment image with PostgreSQL
         run: docker compose up -d --build
       - name: Exercise the combined application and account isolation
