@@ -28,7 +28,7 @@ await context.route('**/api/v1/ai/notes',async route=>{
   assert.equal(body.mode,'Detailed notes')
   assert.match(body.text,/Americans/)
   await route.fulfill({status:200,json:{choices:[{finish_reason:'stop',message:{content:
-    '# Civic responsibility\nAmericans are urged to serve their country rather than expect the country to serve them. [00:00:00]'
+    '# Civic responsibility\nFellow Americans are asked to serve their country rather than ask what their country can do for them. [00:00:00]'
   }}]}})
 })
 
