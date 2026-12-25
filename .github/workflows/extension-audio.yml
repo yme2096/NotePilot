@@ -4,6 +4,9 @@ on:
     branches: [main, 'qa/automated-extension-audio']
   pull_request:
     paths: ['extension/**', 'web/src/**', 'web/test/extension-audio.mjs', '.github/workflows/extension-audio.yml']
+concurrency:
+  group: '${{ github.workflow }}-${{ github.ref }}'
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
