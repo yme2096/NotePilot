@@ -143,6 +143,31 @@ class Workspace {
         db.update("delete from recording where account_id=? and id=?", owner(token), id);
     }
 
+    @PostMapping(value="/ai/transcribe", produces="application/json")
+    String cloudTranscribe(@CookieValue(name=COOKIE, required=false) String token,
+            @RequestHeader(value="X-AI-Consent", defaultValue="false") boolean consent,
+            @RequestParam("file") org.springframework.web.multipart.MultipartFile file,
+            HttpServletRequest http) throws IOException {
+        checkOrigin(http);
+        owner(token);
+        if (!consent) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "External AI consent required");
+        return cloud.transcribe(file);
+    }
+
+    @PostMapping(value="/ai/notes", produces="application/json")
+    String cloudNotes(@CookieValue(name=COOKIE, required=false) String token,
+            @RequestHeader(value="X-AI-Consent", defaultValue="false") boolean consent,
+            HttpServletRequest http) throws IOException {
+        checkOrigin(http);
+        owner(token);
+        if (!consent) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "External AI consent required");
+        byte[] body = http.getInputStream().readNBytes(32769);
+        if (body.length > 32768) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
+        return cloud.notes(json.readTree(body));
+    }
+
+    private final CloudAI cloud = new CloudAI();
+
     private void checkOrigin(HttpServletRequest request) {
         if (!origin.equals(request.getHeader("Origin"))) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
     }
