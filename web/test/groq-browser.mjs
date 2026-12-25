@@ -38,6 +38,8 @@ try {
   await page.getByLabel('Email').fill('notepilot-qa-'+Date.now()+'@example.com')
   await page.getByLabel('Password').fill('QA-demo-strong-secret-12345')
   await page.getByRole('button',{name:'Create account'}).click()
+  await page.getByRole('button',{name:'New session',exact:true}).first().waitFor({timeout:30000})
+  await page.getByRole('button',{name:'Account',exact:true}).click()
   await page.getByRole('button',{name:'Sign out'}).waitFor({timeout:30000})
   console.log('PASS: real Spring Boot registration and cookie account session.')
   await page.getByRole('button',{name:'New session',exact:true}).first().click()
