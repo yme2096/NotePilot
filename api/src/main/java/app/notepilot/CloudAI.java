@@ -36,14 +36,61 @@ final class CloudAI {
             !new String(bytes,36,4,StandardCharsets.US_ASCII).equals("data") ||
             b.getInt(40)!=bytes.length-44 || b.getInt(4)!=bytes.length-8 || (bytes.length-44)%2!=0)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid PCM WAV");
+        limiter.reserveAudio(Math.max(10,(bytes.length-44+31999)/32000));
+        return sendAudio(bytes,"recording.wav","audio/wav");
+    }
+
+    // Original Windows Sound Recorder AAC/M4A files can fail to decode in Chrome.
+    // Forward the original to the existing server-side Groq connection instead.
+    String transcribeM4a(MultipartFile file) throws IOException {
+        if (file.getSize() < 100 || file.getSize() > 10_000_000)
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "M4A demo upload must be smaller than 10 MB.");
+        byte[] bytes = file.getBytes();
+        if (!new String(bytes, 4, 4, StandardCharsets.US_ASCII).equals("ftyp"))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only an authentic M4A/MP4 recording is supported.");
+        int seconds = mp4DurationSeconds(bytes);
+        if (seconds < 1 || seconds > 600)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "M4A recording must be 10 minutes or shorter.");
+        limiter.reserveAudio(Math.max(10, seconds + 2));
+        String response = sendAudio(bytes, "recording.m4a", "audio/mp4");
+        JsonNode raw = json.readTree(response);
+        if (!(raw instanceof com.fasterxml.jackson.databind.node.ObjectNode output) || !output.path("segments").isArray())
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Groq returned no timestamped segments.");
+        output.put("duration", seconds);
+        return json.writeValueAsString(output);
+    }
+
+    // Fragmented MP4 can contain an empty initial movie header. Use the longest
+    // valid completed mvhd atom and cap the recording to ten minutes.
+    private static int mp4DurationSeconds(byte[] bytes) {
+        ByteBuffer b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN);
+        double best = 0;
+        for (int i = 4; i + 36 < bytes.length; i++) {
+            if (bytes[i] != 'm' || bytes[i+1] != 'v' || bytes[i+2] != 'h' || bytes[i+3] != 'd') continue;
+            int version = Byte.toUnsignedInt(bytes[i+4]);
+            long timescale, units;
+            if (version == 1) {
+                timescale = Integer.toUnsignedLong(b.getInt(i+24));
+                units = b.getLong(i+28);
+            } else if (version == 0) {
+                timescale = Integer.toUnsignedLong(b.getInt(i+16));
+                units = Integer.toUnsignedLong(b.getInt(i+20));
+            } else continue;
+            if (timescale <= 0 || units <= 0) continue;
+            double duration = (double) units / timescale;
+            if (duration > best && duration <= 601) best = duration;
+        }
+        return (int) Math.ceil(best);
+    }
+
+    private String sendAudio(byte[] bytes, String fileName, String mimeType) {
         String boundary = UUID.randomUUID().toString();
         var parts = new ArrayList<byte[]>();
         for (var entry : Map.of("model","whisper-large-v3","language","en","response_format","verbose_json","temperature","0").entrySet())
             parts.add(("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+entry.getKey()+"\"\r\n\r\n"+entry.getValue()+"\r\n").getBytes(StandardCharsets.UTF_8));
-        parts.add(("--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        parts.add(("--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\""+fileName+"\"\r\nContent-Type: "+mimeType+"\r\n\r\n").getBytes(StandardCharsets.UTF_8));
         parts.add(bytes);
         parts.add(("\r\n--"+boundary+"--\r\n").getBytes(StandardCharsets.UTF_8));
-        limiter.reserveAudio(Math.max(10,(bytes.length-44+31999)/32000));
         return send("/audio/transcriptions","multipart/form-data; boundary="+boundary,HttpRequest.BodyPublishers.ofByteArrays(parts));
     }
 
