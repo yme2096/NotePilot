@@ -148,7 +148,7 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
     assert.ok(response?.ok(), 'Production homepage must return a successful status')
     assert.equal(new URL(production.url()).origin, productionOrigin)
     await production.locator('meta[name="notepilot-bridge"]').waitFor({state:'attached'})
-    production.on('dialog',dialog=>dialog.dismiss())
+    production.on('dialog',dialog=>dialog.message().includes('Permanently delete your cloud account') ? dialog.accept() : dialog.dismiss())
     // The production release requires an account before extension transfer.
     // Create only a disposable test account and clean it up after verification.
     let disposableAccount=false
