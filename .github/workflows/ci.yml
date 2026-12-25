@@ -38,6 +38,7 @@ jobs:
               out.writeframes(b''.join(struct.pack('<h',int(5000*math.sin(2*math.pi*220*n/16000))) for n in range(16000*11)))
           PY
           node test/groq-browser.mjs
+          node test/accounts-browser.mjs
       - name: Check unpacked extension startup and recording consent
         working-directory: web
         run: |
