@@ -13,7 +13,7 @@ import org.springframework.web.server.ResponseStatusException;
  * Provider 429 errors remain authoritative if the organization uses the API elsewhere.
  */
 @Component
-final class AiUsageLimiter {
+class AiUsageLimiter {
     private final JdbcTemplate db;
 
     AiUsageLimiter(JdbcTemplate db) {
