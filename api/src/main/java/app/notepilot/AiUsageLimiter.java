@@ -22,7 +22,7 @@ class AiUsageLimiter {
 
     @Transactional
     public void reserveAudio(int seconds) {
-        if (seconds < 1 || seconds > 305) {
+        if (seconds < 1 || seconds > 610) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Audio chunk must not exceed five minutes");
         }
         reserve("audio", seconds);
