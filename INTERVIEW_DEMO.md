@@ -82,3 +82,25 @@ speaker diarization and Hindi/Telugu are future enhancements, not production pro
 - Chrome extension recording/transfer tests pass and production Render commit, API
   health, login, account isolation and end-to-end workflow are checked after deployment.
 - If a gate fails, do not advertise this as a verified release.
+
+## Resume-ready description
+
+**NotePilot — AI Meeting Assistant | React, TypeScript, Java 21, Spring Boot, PostgreSQL, Chrome MV3, Groq**
+
+Built a full-stack meeting and lecture assistant that captures authorized microphone/tab audio, transcribes English speech with Whisper Large-v3, and generates source-grounded notes, summaries and meeting minutes using GPT-OSS 120B. Implemented account-based recording isolation, editable transcripts and notes, user-controlled recording deletion, browser-local audio preservation and seven export formats. Integrated secure server-side AI credentials, consent checks, persistent rate limits and CI/browser/extension regression tests; hosted on Render Free and Neon Free. Use the production-deployment claim only after the release gates are satisfied.
+
+## Five common technical interview questions
+
+**Why Spring Boot rather than a direct browser-to-AI call?** The backend protects the Groq key, validates origin/authentication/consent and media size, reserves persistent free-tier quotas and centralizes data access control; no provider credential is shipped with the JavaScript bundle.
+
+**How are account boundaries enforced?** A hashed opaque session token identifies an authenticated database account. Every recording query is scoped by account ID; browser IndexedDB keys are namespaced by the authenticated identity, and legacy data is only imported after user approval.
+
+**How is transcript accuracy measured?** Transcription quality needs reference speech and word-error rate, independent of mock browser tests. Source-timestamp checks and manual audio review guard notes; no fluent output is treated automatically as verified.
+
+**What happens if the AI provider is unavailable?** The original audio, prior transcript and previously saved notes are retained. The UI reports the failure or quota limit and offers controlled retries; there is no paid fallback.
+
+**What is the Chrome extension architecture?** A Manifest V3 worker coordinates user-approved tab capture, an offscreen document records and mixes audio, and a same-origin bridge sends the recording to an authenticated NotePilot tab with an acknowledgement. Download/retry remain available if transfer fails.
+
+## Deployment caution
+
+This document describes the candidate and demo workflow, not proof of live deployment. The production URL must be independently checked after merging verified PRs. Google Sign-In additionally needs Google Cloud Web OAuth credentials on the Render backend; see [configuration](GOOGLE_OAUTH_SETUP.md).
