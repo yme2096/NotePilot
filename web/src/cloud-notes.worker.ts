@@ -1,5 +1,5 @@
 // The frontend never receives, stores, or transmits a Groq API key.
-import { extractDraft, noteInstructions, validateDraftEvidence } from './notes-quality'
+import { extractDraft, validateDraftEvidence } from './notes-quality'
 import { textSections } from './groq'
 
 type Input={text:string;mode:string;focus?:string;length?:string}
@@ -31,7 +31,7 @@ async function run(input:Input) {
   const drafts:string[]=[]
   for(let index=0; index<sections.length; index++) {
     status('Groq AI · '+input.mode+' · section '+(index+1)+' of '+sections.length)
-    const source='Notes format: '+noteInstructions(input.mode,input.focus,input.length)+'\n\n'+sections[index]
+    const source=sections[index]
     // Server accepts 4,000 characters; 3,500-character transcript sections leave space for the format request.
     const draft=await infer(source,input.mode)
     drafts.push(draft)
