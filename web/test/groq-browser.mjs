@@ -34,7 +34,6 @@ await context.route('**/api/v1/ai/notes',async route=>{
 
 try {
   await page.goto(process.env.NOTEPILOT_ORIGIN??'http://localhost:8080')
-  await page.getByRole('button',{name:'Account',exact:true}).click()
   await page.getByRole('button',{name:'Register',exact:true}).click()
   await page.getByLabel('Email').fill('notepilot-qa-'+Date.now()+'@example.com')
   await page.getByLabel('Password').fill('QA-demo-strong-secret-12345')
