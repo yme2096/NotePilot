@@ -5,15 +5,29 @@ import { textSections } from './groq'
 type Input={text:string;mode:string;focus?:string;length?:string}
 function status(message:string) { self.postMessage({status:message}) }
 async function infer(text:string,mode:string):Promise<string> {
-  const response=await fetch('/api/v1/ai/notes',{
-    method:'POST',credentials:'same-origin',
-    headers:{'Content-Type':'application/json','X-AI-Consent':'true'},
-    body:JSON.stringify({text,mode}),signal:AbortSignal.timeout(100_000)
-  })
+  let response:Response|undefined
+  for(let attempt=0; attempt<2; attempt++) {
+    try {
+      response=await fetch('/api/v1/ai/notes',{
+        method:'POST',credentials:'same-origin',
+        headers:{'Content-Type':'application/json','X-AI-Consent':'true'},
+        body:JSON.stringify({text,mode}),signal:AbortSignal.timeout(100_000)
+      })
+    } catch {
+      throw new Error('Cloud notes request lost connection. Previous notes are safe; retry manually.')
+    }
+    if(response.status===429 && attempt===0) {
+      status('Free-tier limit encountered. Waiting for a safe single retry; previous work is preserved…')
+      await new Promise(resolve=>setTimeout(resolve,20_000))
+      continue
+    }
+    break
+  }
+  if(!response)throw new Error('Cloud notes service did not respond.')
   if(!response.ok){
     if(response.status===401) throw new Error('Sign in to NotePilot to generate AI notes.')
     if(response.status===403) throw new Error('Cloud notes consent or session rejected.')
-    if(response.status===429) throw new Error('Groq Free quota or demo safety limit reached. Retry after the quota resets.')
+    if(response.status===429) throw new Error('Groq Free quota or safety limit reached. Retry after the quota resets.')
     if(response.status===400) throw new Error('Notes request is invalid or exceeds the section limit.')
     throw new Error('Notes service error HTTP '+response.status+'. Your previous notes are safe.')
   }
@@ -32,7 +46,7 @@ async function run(input:Input) {
   for(let index=0; index<sections.length; index++) {
     status('Groq AI · '+input.mode+' · section '+(index+1)+' of '+sections.length)
     const source=sections[index]
-    // Server accepts 4,000 characters; 3,500-character transcript sections leave space for the format request.
+    // Each request stays under the server's 4,000-character source limit.
     const draft=await infer(source,input.mode)
     drafts.push(draft)
   }
