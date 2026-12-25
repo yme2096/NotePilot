@@ -37,6 +37,9 @@ try {
   await status.filter({hasText:'100 MB'}).waitFor()
   console.log('PASS: invalid audio retained for recovery and oversized audio rejected.')
   await newSession('Upload media')
+  // This suite checks the OPTIONAL legacy local-model recovery path.
+  // The primary interview demo defaults to Groq Free and requires no model download.
+  await page.getByLabel('AI processing').selectOption('local')
 
   const model = /^https:\/\/huggingface\.co\//
   const failModel = route => route.abort()
