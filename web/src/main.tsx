@@ -272,6 +272,22 @@ function App() {
     </div>
   const visible = entries.filter(item => (view === 'Trash' ? item.deleted : !item.deleted && (view !== 'Favorites' || item.favorite)) &&
     [item.title,item.tags ?? '',...item.segments.map(s=>s.text)].some(text=>text.toLowerCase().includes(query.toLowerCase())))
+  async function permanentlyDelete(item:Entry) {
+    if(!confirm('Permanently delete this recording, its audio, transcript and notes?'))return
+    try {
+      const response=await fetch('/api/v1/recordings/'+item.id,{method:'DELETE'})
+      if(!response.ok)throw new Error('Sign in and retry deletion. Your recording has been preserved.')
+      await del('media:'+item.id)
+      await del('media-playback:'+item.id)
+      const remaining=entries.filter(i=>i.id!==item.id)
+      await set('sessions',remaining)
+      list(remaining);select(undefined);show('All sessions');notify('Recording deleted.')
+    }catch(cause){error(cause)}
+  }
+  function rename(item:Entry) {
+    const title=prompt('Recording name',item.title)?.trim()
+    if(title && title.length<=160)update({...item,title})
+  }
   const saved = entries.filter(item => !item.deleted)
   return <div className="shell">
     <aside className="rail">
@@ -304,7 +320,7 @@ function App() {
         {aiSettings}
         <div className="controls"><label>Tags<input aria-label="Tags" value={entry.tags ?? ''} disabled={busy} onChange={e=>update({...entry,tags:e.target.value})}/></label><button disabled={busy} onClick={()=>update({...entry,favorite:!entry.favorite})}><Star size={16} fill={entry.favorite?'currentColor':'none'}/> {entry.favorite?'Favorited':'Favorite'}</button>
         <button disabled={busy} onClick={()=>{update({...entry,deleted:!entry.deleted});show(entry.deleted?'All sessions':'Trash')}}>{entry.deleted?'Restore':'Move to trash'}</button>
-        {entry.deleted && <button onClick={async()=>{ if(confirm('Permanently delete this session and its local audio?')) { await del('media:'+entry.id); await del('media-playback:'+entry.id); list(items=>items.filter(i=>i.id!==entry.id)); show('Trash') } }}>Delete permanently</button>}
+        {entry.deleted && <button onClick={()=>void permanentlyDelete(entry)}>Delete permanently</button>}
         {audioUrl && <label>Retry language<select aria-label="Retry language" value={language} disabled={busy || provider==='machine'} onChange={e=>{setLanguage(e.target.value);if(e.target.value!=='english'&&model==='parakeet')setModel('small')}}><option value="english">English</option>{provider==='groq' && <option value="">Auto-detect / mixed (experimental)</option>}<option value="telugu">Telugu (experimental)</option><option value="hindi">Hindi (experimental)</option></select></label>}
         {audioUrl && <label>Retranscription model<select aria-label="Retry with model" value={model} disabled={busy || provider!=='local'} onChange={e=>{setModel(e.target.value);if(e.target.value==='parakeet')setLanguage('english');setQualityMode(e.target.value==='tiny'?'fast':e.target.value==='small'?'multilingual':'accurate')}}><option value="parakeet">Parakeet (English, accurate)</option><option value="tiny">Fast · Tiny</option><option value="base">Accurate · Base</option><option value="small">Multilingual · Small</option><option value="large-v3-turbo">Large-v3 Turbo (experimental; large download)</option></select></label>}
         {audioUrl && <button disabled={busy} onClick={async()=>{try{const blob=await get<Blob>('media:'+entry.id); if(blob && (!entry.segments.length || confirm('Replace the current transcript and generated notes?'))) void processMedia(blob,entry.title,entry)}catch(cause){error(cause)}}}>Retry transcription</button>}
@@ -332,7 +348,7 @@ function App() {
         <div className="heading"><div><h1>{view==='All sessions'?'Your sessions':view}</h1><p className="lead">Recordings, transcripts and notes in one place.</p></div><button className="primary" disabled={!ready} onClick={newSession}><Plus size={18}/> New session</button></div>
         {view==='All sessions' && <div className="stats"><div><FileText size={19}/><strong>{saved.length}</strong><span>Sessions</span></div><div><AudioLines size={19}/><strong>{clock(saved.reduce((sum,item)=>sum+item.duration,0))}</strong><span>Recorded time</span></div><div><Star size={19}/><strong>{saved.reduce((sum,item)=>sum+Object.keys(item.outputs).length,0)}</strong><span>Notes saved</span></div></div>}
         <section className="card library"><div className="library-head"><h2>{view==='All sessions'?'Session history':view}</h2><label className="search"><Search size={17}/><input aria-label="Search sessions" placeholder="Search sessions" value={query} onChange={e=>search(e.target.value)}/></label></div>
-        {visible.length ? visible.map(item=><button className="row" key={item.id} onClick={()=>{search('');open(item.id)}}><FileText size={21}/><span><b>{item.title}</b><small>{new Date(item.created).toLocaleDateString()}</small></span><span>{item.duration ? clock(item.duration) : 'Text'}</span></button>) :
+        {visible.length ? visible.map(item=><div key={item.id} className="controls"><button className="row" onClick={()=>{search('');open(item.id)}}><FileText size={21}/><span><b>{item.title}</b><small>{new Date(item.created).toLocaleDateString()}</small></span><span>{item.duration ? clock(item.duration) : 'Text'}</span></button><button onClick={()=>open(item.id)}>Edit</button><button onClick={()=>rename(item)}>Rename</button><button onClick={()=>void permanentlyDelete(item)}>Delete</button></div>) :
         <div className="empty"><span><AudioLines size={27}/></span><h3>{query?'No matching sessions':view==='All sessions'?'No sessions yet':'Nothing here yet'}</h3><p>{view==='All sessions'&&!query?'Start with a recording, media file or pasted transcript.':''}</p>{view==='All sessions'&&!query&&<button className="primary" disabled={!ready} onClick={newSession}><Plus size={16}/> Create a session</button>}</div>}</section>
       </>}
       </div>
