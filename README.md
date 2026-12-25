@@ -18,7 +18,10 @@ responses, browser acceptance and production checks pass.
 
 ## Interview release scope
 
-- Register/login with HttpOnly cookie; independent Spring Boot / Neon PostgreSQL cloud sessions.
+- Mandatory email/password login with HttpOnly cookie and server-side seven-day expiry; optional Google OIDC with explicit existing-account linking (see [setup](GOOGLE_OAUTH_SETUP.md)).
+- Per-account local IndexedDB session/audio namespace and account-scoped PostgreSQL cloud documents; browser sign-out revokes the cookie and hides the workspace.
+- Saved recording edit, rename, transcript/notes editing, confirmed deletion and refresh persistence. Legacy recordings can be copied into a logged-in account only after an explicit ownership confirmation; originals are never removed.
+- Independent Spring Boot / Neon PostgreSQL cloud sessions.
 - Microphone capture, authorized browser tab recording/Chrome MV3 transfer, supported
   audio uploads and manual transcripts.
 - English 5–10 minute cloud demo with bounded 240-second 16-kHz WAV uploads,
@@ -32,6 +35,14 @@ responses, browser acceptance and production checks pass.
 - Existing legacy optional local transcription modes remain available but are not
   required for the cloud workflow. Hindi/Telugu and 30–60-minute recordings remain
   experimental / future capabilities.
+
+## Authentication, architecture and database
+
+React stores browser audio and drafts in account-namespaced IndexedDB. Spring Boot authenticates requests using server-issued HttpOnly session cookies whose SHA-256 token hashes and expiration live in PostgreSQL. The account table holds email/password hashes and an optional verified Google subject; the recording table has the compound primary key `(account_id,id)` and stores editable transcript/notes documents as JSONB. AI usage reservations persist in a separate quota table.
+
+The Google OAuth client is backend-only and conditional; standard email/password remains available without Google credentials. Google identities bind to Google's immutable subject, never automatically to another user's existing password account. See [Google configuration](GOOGLE_OAUTH_SETUP.md) for the exact redirect URI and three Render environment variables.
+
+An extension recording is transferred only into an authenticated NotePilot workspace after the browser acknowledges the transfer; unsent recordings remain in the extension until user action. Authentication and cloud recording ownership are verified independently of the client UI.
 
 ## Free-tier security and operating controls
 
@@ -81,5 +92,5 @@ Do not merge or deploy the repair branch on a mock-only pass.
 [Architecture](ARCHITECTURE.md) · [Database](DATABASE.md) ·
 [API](API.md) · [Deployment](DEPLOYMENT.md) · [Security](SECURITY.md) ·
 [Privacy](PRIVACY.md) · [Free-tier limits](FREE_TIER_LIMITS.md) ·
-[Extension setup](EXTENSION_SETUP.md) · [Testing](TESTING.md) ·
+[Extension setup](EXTENSION_SETUP.md) · [Google OIDC setup](GOOGLE_OAUTH_SETUP.md) · [Testing](TESTING.md) ·
 [User guide](USER_GUIDE.md)
