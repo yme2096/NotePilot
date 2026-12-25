@@ -66,7 +66,7 @@ class Workspace {
         String email = validate(request);
         UUID id = UUID.randomUUID();
         try {
-            db.update("insert into account values (?,?,?)", id, email, passwords.encode(request.password()));
+            db.update("insert into account(id,email,password_hash) values (?,?,?)", id, email, passwords.encode(request.password()));
         } catch (DuplicateKeyException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Email already registered");
         }
