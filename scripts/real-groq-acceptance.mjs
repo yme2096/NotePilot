@@ -91,6 +91,16 @@ async function transcript(audio,part) {
   assert.ok(Array.isArray(payload.segments),'Real Groq omitted timestamp segments')
   return payload.segments
 }
+async function transcribeM4a(bytes) {
+  const body=new FormData()
+  body.append('file',new Blob([bytes],{type:'audio/mp4'}),'public-jfk.m4a')
+  const response=await request('/ai/transcribe-m4a',{method:'POST',headers:authenticated,body})
+  const result=await response.json().catch(()=>({}))
+  assert.equal(response.status,200,'Real Groq M4A compatibility HTTP '+response.status)
+  assert.ok(result.duration>=10 && result.duration<=15,'M4A server duration is incorrect')
+  assert.ok(result.segments?.length>0,'Real Groq did not transcribe the public M4A recording')
+  return result
+}
 async function notes(source,mode){
   const response=await request('/ai/notes',{
     method:'POST',headers:{...authenticated,'Content-Type':'application/json'},
@@ -115,6 +125,11 @@ try {
   const score=wer(reference,text)
   console.log('REAL GROQ Whisper-Large-v3 JFK 11s WER:',(score*100).toFixed(1)+'%')
   assert.ok(score<=.25,'Real Groq speech quality below 75% word accuracy on known JFK control')
+  const m4a=await transcribeM4a(new Uint8Array(
+    await readFile(process.env.JFK_M4A_PATH??'/tmp/notepilot-public-jfk.m4a')))
+  const m4aWer=wer(reference,m4a.segments.map(x=>x.text).join(' '))
+  console.log('REAL GROQ Windows M4A direct-fallback WER:',(m4aWer*100).toFixed(1)+'%')
+  assert.ok(m4aWer<=.25,'M4A provider transcription failed reference benchmark')
   const source=first.map(x=>'[00:00:'+String(Math.floor(x.start)).padStart(2,'0')+'] '+x.text.trim()).join('\n')
   for(const mode of ['Detailed notes','Quick summary','Detailed summary','Minutes of meeting']){
     const answer=await notes(source,mode)
