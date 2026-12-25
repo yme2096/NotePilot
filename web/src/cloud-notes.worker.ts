@@ -5,7 +5,7 @@ type Input={text:string;mode:string;focus?:string;length?:string}
 function textSections(source:string,max=3500) {
   const sections:string[]=[]
   let current=''
-  for(const line of source.split(/\\n+/).filter(Boolean)) {
+  for(const line of source.split(/\n+/).filter(Boolean)) {
     let rest=line
     while(rest.length>max) {
       if(current){sections.push(current);current=''}
@@ -15,7 +15,7 @@ function textSections(source:string,max=3500) {
     if(current && current.length+rest.length+1>max) {
       sections.push(current);current=''
     }
-    if(rest)current+=(current?'\\n':'')+rest
+    if(rest)current+=(current?'\n':'')+rest
   }
   if(current)sections.push(current)
   return sections
