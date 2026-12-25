@@ -94,16 +94,22 @@ function App() {
         open(current.id)
       }
       if(provider==='machine' && !companionToken.trim())throw new Error('Start the local AI companion and enter its session token. Original audio is saved.')
-      let buffer:Float32Array
+      let buffer:Float32Array|undefined
+      let raw:Blob|undefined
       try {buffer=await decode(blob)}catch(cause){
-        if(provider!=='machine')throw cause
-        notify('Browser codec unavailable; decoding on your local CPU companion…')
-        buffer=await decodeWithCompanion(blob,companionToken)
-        if(run !== processingRun.current)return
-        try {await set('media-playback:'+current.id,pcmPlaybackWav(buffer));setPlaybackVersion(v=>v+1)}catch { /* original remains safe; playback cache is optional */ }
+        if(provider==='groq' && (blob.type.includes('mp4') || /\.m4a$/i.test(title))) {
+          // Groq accepts M4A directly; avoid local AAC/FFmpeg/Python dependencies.
+          raw=blob
+          notify('Chrome cannot decode M4A; using the authenticated Groq audio fallback…')
+        } else if(provider==='machine') {
+          notify('Browser codec unavailable; decoding on your local CPU companion…')
+          buffer=await decodeWithCompanion(blob,companionToken)
+          if(run !== processingRun.current)return
+          try {await set('media-playback:'+current.id,pcmPlaybackWav(buffer));setPlaybackVersion(v=>v+1)}catch { /* original retained */ }
+        } else throw cause
       }
       if (run !== processingRun.current) return
-      current.duration = buffer.length / 16000
+      current.duration = buffer ? buffer.length / 16000 : 0
       if (provider==='groq' && current.duration > 600) throw new Error('Cloud demo supports up to 10-minute English recordings. Original media is saved.')
       if (!previous) update({...current})
       if (provider==='groq' && !confirm('Send this audio to Groq Free through the NotePilot server for English speech recognition? Your original recording stays saved in this browser.')) {
@@ -131,6 +137,8 @@ function App() {
           notify('Transcribing '+(provider==='groq'?'with Groq':'locally')+' · ' + data.progress + '%')
         }
         if (data.type === 'done') {
+          if(typeof data.duration==='number' && Number.isFinite(data.duration) && data.duration>0 && data.duration<=600)
+            current={...current,duration:data.duration}
           const report = assessTranscript(current.segments,current.duration,Boolean(data.speechDetected))
           const issue = [...report.warnings, data.coverageWarning, data.languageWarning].filter(Boolean).join(' ')
           const replacement=eligibleReplacement<Entry>({...current,transcriptionIssue:issue || undefined},previous,issue)
@@ -142,7 +150,8 @@ function App() {
           complete(issue ? 'Transcript needs review: ' + issue : 'Transcript ready.')
         }
       }
-      job.postMessage({audio:buffer, model:'onnx-community/whisper-' + model, language, ...(provider==='machine'?{key:companionToken}:{})}, [buffer.buffer])
+      job.postMessage({...(raw?{raw}:{audio:buffer}),model:'onnx-community/whisper-' + model,language,
+        ...(provider==='machine'?{key:companionToken}:{})},buffer?[buffer.buffer]:[])
     } catch (cause) { if (run === processingRun.current) { error(cause); setBusy(false) } }
   }
   async function startRecording() {
