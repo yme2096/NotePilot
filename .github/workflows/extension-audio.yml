@@ -4,6 +4,9 @@ on:
     branches: [main, 'qa/automated-extension-audio']
   pull_request:
     paths: ['extension/**', 'web/src/**', 'web/test/extension-audio.mjs', '.github/workflows/extension-audio.yml']
+concurrency:
+  group: '${{ github.workflow }}-${{ github.ref }}'
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -38,4 +41,8 @@ jobs:
 
       - name: Verify extension transfer to deployed NotePilot
         working-directory: web
-        run: NOTEPILOT_LIVE_TRANSFER=1 node test/extension-audio.mjs
+        run: |
+          # Render Free can sleep; wait for the existing service to be ready.
+          curl --fail --silent --show-error --max-time 15 --retry 20 --retry-delay 5 --retry-all-errors https://notepilot-yme2096.onrender.com/api/v1/health
+          NOTEPILOT_LIVE_TRANSFER=1 node test/extension-audio.mjs
+

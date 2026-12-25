@@ -1,31 +1,42 @@
-# NotePilot deployment status
+# NotePilot speech-quality repair checkpoint — 2026-12-22
 
-Updated 2026-12-09. Feature work is paused pending verification of the core workflow.
+**Priority: CRITICAL. Product acceptance NOT achieved.** The production site at https://notepilot-yme2096.onrender.com still runs the existing main branch. Do not present it as fixed.
 
-| Area | Evidence | Status |
-| --- | --- | --- |
-| Backend build | Java 21 offline Maven packaging produced `api/target/notepilot-1.0.0.jar`. | Passed |
-| Local database | PostgreSQL 19 initialized in a dedicated test directory and reported ready on loopback port 55432. The sandbox denied JDBC and HTTP loopback connections. | Database startup observed. Flyway, API health and account isolation unverified. |
-| Frontend | npm registry lookup failed. The offline cache does not contain Transformers.js. | Production build and browser verification pending. |
-| Whisper and FLAN-T5 | Browser workers are implemented. No real media or model inference run was observed. | Unverified |
-| Offline notes | Four automated tests for detailed notes, meeting minutes, transcript retrieval and subtitle timestamps. | Passed |
-| Chrome extension | v1.1.0 ZIP exists. Four scripts passed syntax checks. The earlier headless run timed out waiting for the service worker. Native Chrome app access approval timed out. | Capture, microphone, transfer and live notes unverified. |
-| GitHub | Authenticated connector identity is `yme2096`. The dedicated repository lookup returned 404. The connector can commit to accessible repositories and exposes no repository creation operation. The native Chrome browser binding was unavailable. | Repository creation, commit, push and CI run pending. |
-| GitHub Actions | Workflow and API smoke test prepared. The workflow builds the deployment image, starts PostgreSQL and checks registration, login, persistence, account isolation and origin enforcement. | Configured locally. No CI run observed. |
-| Render and Neon | Neon organization reports the Free plan. No dedicated cloud resources provisioned. | Public deployment and HTTPS verification pending. |
-| Codex Cloud | Saved environment discovery returned an application tool error. | No authorized runnable environment confirmed. |
+The user's demonstrated speech was incorrectly output as the sentence "I don't know if I can do anything else" at 0, 6, 12 and 18 seconds. That exact audio and authoritative transcript have not yet been supplied; the complete acoustic root cause remains unknown.
 
-## Unblock execution
+## Confirmed code findings
+1. Silence detection checked only `sample !== 0`, so even low-level noise could trigger Whisper inference.
+2. Default Whisper Tiny was configured without an accuracy benchmark for Indian English accents.
+3. No guard existed for recurring suspicious sentences before generation.
+4. "Detailed notes" initially reused transcript highlights; local FLAN-T5-small used very short input/output windows.
 
-The current session automatically rejects sandbox escalation. Continue in a local Codex session with network access, loopback access and a repository whose Git metadata is writable, or in an approved Codex Cloud environment associated with the new repository. Enable Chrome access if prompted so the authorized capture workflow can be exercised.
+## Implemented on review branch
+- [x] Preserve the current working application and extension while developing separately.
+- [x] Add 16 kHz mono PCM gain conditioning and silence-protection unit tests.
+- [x] Split ASR audio into overlapping 28-second windows, skip low-activity windows and avoid buffer reuse.
+- [x] Add suspicious repetition, missing transcript and invalid timestamp detection without automatically removing repeated speech.
+- [x] Block notes generation on flagged transcripts and surface retry with retained original recording.
+- [x] Offer Fast (Tiny), Accurate (Base) and Multilingual (Small) browser-local choices; CPU performance and WER remain unverified.
+- [x] Replace small FLAN-T5 notes worker with experimental instruction model `onnx-community/Qwen2.5-0.5B-Instruct` and per-section drafting. Clearly label output as a human-verification-required draft.
+- [x] Distinguish source excerpts from AI notes; add Action items, Q&A and Revision modes.
+- [x] Add regression tests for four-repeat hallucination, silence, preservation of genuine repetition, invalid timestamps, PCM normalization and WER/CER.
 
-Create an empty **NotePilot** repository under **yme2096** at <https://github.com/new> if the browser route remains unavailable to Codex. Grant the GitHub connector access to that dedicated repository. A pushed source tree is required before GitHub Actions or a Git-backed Render build can run.
+## Outstanding release gates
+- [ ] CI build, tests and real-model workflows for latest review branch finish successfully.
+- [ ] Upload the actual failing NotePilot recording (or an authorized reproduction) and a manually checked transcript; identify exact acoustic failure cause.
+- [ ] Benchmark Indian English, Telugu, Hindi and mixed-language speech and measure WER/CER after fixes, against proposed thresholds.
+- [ ] Validate that local Qwen notes preserve actual topics and don't invent facts; check long meeting and lecture recordings.
+- [ ] Verify physical microphone quality and timing on Windows 11 Intel i5/16GB.
+- [ ] Review existing draft PR #1; verify regressions, merge/deploy only after real-audio acceptance passes.
+- [ ] Verify real public site after a safe main-branch deployment. No paid resources provisioned.
 
-Run `docker compose up --build -d` and `node scripts/api-smoke.mjs` in a network-enabled environment. This test creates and deletes its own disposable accounts. Complete manual real-media and extension tests separately.
+See QUALITY_BENCHMARK.md for measured-vs-target distinctions.
 
-Check Render's workspace billing settings before provisioning. The strict ₹0 limit requires a workspace without chargeable overage exposure. Use a dedicated Neon Free project and enter its database credentials through Render's secret environment settings.
+**Current monetary expenditure via this repair workflow: ₹0.**
 
-**Cost incurred: ₹0.** No paid or cloud resources were created.
-## Repository access recheck
-
-The requested destination is https://github.com/yme2096/NotePilot. The authenticated connector still returns 404, which can also indicate missing access. The terminal could not resolve github.com or registry.npmjs.org. No remote push was attempted. A portable Git bundle is staged separately under api/target for a push from an authorized environment.
+## Follow-up: real recording supplied
+A 15.06-second WEBA recording is now available privately, and FFmpeg decoding and
+real local model comparisons were performed. All tested transcription paths failed
+to reproduce the expected topic. The verified spoken-word reference is still
+missing. See REAL_SPEECH_CHECKPOINT.md for measured evidence and blockers.
+Production remains unchanged and PR #2 must remain draft.

@@ -4,7 +4,13 @@ import { chromium } from 'playwright'
 
 const browser = await chromium.launch()
 const page = await browser.newPage({serviceWorkers:'block'})
+// Optional local mirror of exactly the pinned model files for offline QA.
+if(process.env.PARAKEET_MODEL_MIRROR) await page.context().route('https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/**',route=>route.fulfill({status:307,headers:{location:process.env.PARAKEET_MODEL_MIRROR+'/'+new URL(route.request().url()).pathname.split('/').pop(),'access-control-allow-origin':'*'}}))
 page.setDefaultTimeout(20000)
+// This static-build browser suite mocks identity only; real sessions/authorization
+// are checked against Spring Boot and PostgreSQL in api-smoke.mjs.
+await page.route('**/api/v1/account',route=>route.fulfill({status:200,json:{email:'browser-contract@example.test'}}))
+page.on('dialog',dialog=>dialog.accept())
 const button = name => page.getByRole('button',{name,exact:true}).first()
 const status = page.getByRole('status')
 const title = 'Release test'
@@ -24,6 +30,8 @@ try {
   const upload = page.locator('input[type=file]')
   await upload.setInputFiles({name:'invalid.wav',mimeType:'audio/wav',buffer:Buffer.from('not a recording')})
   await status.filter({hasText:'could not decode this audio track'}).waitFor()
+  await page.locator('audio').waitFor() // the invalid original is retained for manual recovery
+  await newSession('Upload media')
   await upload.evaluate(input => {
     const transfer = new DataTransfer()
     transfer.items.add(new File([new Uint8Array(100*1024*1024+1)],'oversize.wav',{type:'audio/wav'}))
@@ -31,7 +39,11 @@ try {
     input.dispatchEvent(new Event('change',{bubbles:true}))
   })
   await status.filter({hasText:'100 MB'}).waitFor()
-  console.log('PASS: invalid and oversized audio are rejected.')
+  console.log('PASS: invalid audio retained for recovery and oversized audio rejected.')
+  await newSession('Upload media')
+  // This suite checks the OPTIONAL legacy local-model recovery path.
+  // The primary interview demo defaults to Groq Free and requires no model download.
+  await page.getByLabel('AI processing').selectOption('local')
 
   const model = /^https:\/\/huggingface\.co\//
   const failModel = route => route.abort()
@@ -62,8 +74,14 @@ try {
   releaseReload()
   await page.unroute(model,stallDuringReload)
   await page.getByRole('button',{name:/notepilot-release-test\.wav/}).click()
+  // Cloud recovery uses a controlled transcript response: this test asserts
+  // persistence and recovery, never acoustic word accuracy (real Groq runs separately).
+  await page.getByLabel('AI processing').selectOption('groq')
+  const recovered='The sample recording is preserved when an interrupted transcription is retried and the recovered transcript remains available after refreshing the application.'
+  await page.route('**/api/v1/ai/transcribe',route=>route.fulfill({status:200,json:{segments:[{start:0,end:10,text:recovered}]}}))
   await retry.click()
-  await status.filter({hasText:'Transcript ready.'}).waitFor({timeout:240000})
+  await status.filter({hasText:'Transcript ready.'}).waitFor({timeout:60000})
+  assert.equal(await page.getByRole('textbox',{name:'Transcript segment 1'}).inputValue(),recovered)
   console.log('PASS: model failure, cancellation, refresh during retry and recovery from the original saved audio.')
 
   await newSession('Paste transcript')
@@ -73,7 +91,7 @@ try {
   await button('Notes').click()
   for (const output of ['Detailed notes','Quick summary','Detailed summary','Minutes of meeting']) {
     await page.getByLabel('Output').selectOption(output)
-    await button('Generate notes').click()
+    await button('Generate source excerpts').click()
     const notes = await page.getByRole('textbox',{name:output,exact:true}).inputValue()
     for (const fact of fixture) assert.ok(notes.includes(fact),output + ' omitted: ' + fact)
   }
@@ -101,13 +119,16 @@ try {
 
   await button('Notes').click()
   await page.getByLabel('Output').selectOption('Minutes of meeting')
-  assert.equal(await button('Draft with local AI').count(),0)
+  await page.getByLabel('AI processing').selectOption('local')
+  assert.equal(await button('Generate AI notes (local)').isEnabled(),true)
   const minutes = await page.getByRole('textbox',{name:'Minutes of meeting',exact:true}).inputValue()
   for (const fact of fixture) assert.ok(minutes.includes(fact))
-  console.log('PASS: formal meeting minutes remain source-backed and cannot be replaced by a generative draft.')
+  console.log('PASS: saved extractive meeting minutes remain source-backed after refresh; AI is separately invoked.')
 } catch (error) {
   console.error(await page.locator('body').innerText())
   throw error
 } finally {
   await browser.close()
 }
+
+
