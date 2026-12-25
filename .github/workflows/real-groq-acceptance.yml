@@ -1,0 +1,53 @@
+name: Real Groq Free acceptance (manual, protected secret)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: real-groq-acceptance
+  cancel-in-progress: false
+jobs:
+  real-provider:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require protected Groq Free credential
+        shell: bash
+        run: |
+          if [ -z "$GROQ_API_KEY" ]; then
+            echo "::error::Configure the same GROQ_API_KEY as a GitHub Actions repository secret; never paste it in logs or source."
+            exit 1
+          fi
+      - name: Run disposable Spring Boot/PostgreSQL with server-only Groq key
+        shell: bash
+        run: |
+          cat > compose.ai-acceptance.yml <<'YAML'
+          services:
+            app:
+              environment:
+                GROQ_API_KEY: ${GROQ_API_KEY:?required}
+          YAML
+          docker compose -f compose.yaml -f compose.ai-acceptance.yml up --build -d
+      - name: Download public-domain English speech (no personal audio)
+        shell: bash
+        run: |
+          curl -fSL --retry 3 https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav -o /tmp/notepilot-public-jfk.wav
+          ffmpeg -hide_banner -loglevel error -y -i /tmp/notepilot-public-jfk.wav -ac 1 -ar 16000 -c:a pcm_s16le /tmp/notepilot-test-16k.wav
+      - name: Actual Groq Whisper Large-v3 and GPT-OSS 120B acceptance
+        run: node scripts/real-groq-acceptance.mjs
+      - name: Diagnostics on failure (no secrets or transcripts)
+        if: failure()
+        shell: bash
+        run: |
+          docker compose -f compose.yaml -f compose.ai-acceptance.yml ps || true
+          echo "See above acceptance errors. Do not print AI request payloads or environment."
+      - name: Remove disposable container/database after evaluation
+        if: always()
+        run: |
+          if [ -f compose.ai-acceptance.yml ]; then
+            docker compose -f compose.yaml -f compose.ai-acceptance.yml down -v
+            rm -f compose.ai-acceptance.yml
+          fi
