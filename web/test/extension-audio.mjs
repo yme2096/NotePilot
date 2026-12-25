@@ -148,6 +148,18 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
     assert.ok(response?.ok(), 'Production homepage must return a successful status')
     assert.equal(new URL(production.url()).origin, productionOrigin)
     await production.locator('meta[name="notepilot-bridge"]').waitFor({state:'attached'})
+    production.on('dialog',dialog=>dialog.dismiss())
+    // The production release requires an account before extension transfer.
+    // Create only a disposable test account and clean it up after verification.
+    let disposableAccount=false
+    if(await production.getByLabel('Email').count()){
+      const email='notepilot-extension-accept-'+Date.now()+'@example.test'
+      await production.getByRole('button',{name:'Register',exact:true}).click()
+      await production.getByLabel('Email').fill(email)
+      await production.getByLabel('Password').fill('Extension-test-'+Date.now()+'-strong')
+      await production.getByRole('button',{name:'Create account'}).click()
+      disposableAccount=true
+    }
     await production.locator('button.new:enabled').waitFor({state:'attached'})
     await production.evaluate(() => {
       window.addEventListener('message', event => {
@@ -162,7 +174,12 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
     await production.waitForFunction(() => Boolean(window.notePilotAcceptedImport))
     await production.locator('audio[src^="blob:"]').waitFor({state:'attached'})
     assert.ok(await popup.getByRole('button', {name:'Download WebM'}).isVisible())
-    console.log('PASS: the deployed NotePilot workspace acknowledged the captured recording at the default HTTPS destination.')
+    console.log('PASS: the deployed authenticated NotePilot workspace acknowledged the captured recording at the default HTTPS destination.')
+    if(disposableAccount){
+      await production.getByRole('button',{name:'Account',exact:true}).click()
+      await production.getByRole('button',{name:'Delete cloud account'}).click()
+      await production.getByLabel('Email').waitFor()
+    }
   } else {
   const unopenedOrigin = await listen()
   await popup.locator('#app').fill(unopenedOrigin)
