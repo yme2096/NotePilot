@@ -48,17 +48,28 @@ function makeWav(bytes,seconds=durationSeconds){
   assert.equal(source.getUint16(22,true),1,'fixture must be mono')
   assert.equal(source.getUint16(34,true),16,'fixture must be 16-bit PCM')
   assert.equal(source.getUint32(24,true),16000,'fixture sample rate must be 16 kHz')
-  const pcm=bytes.slice(44)
+  // ffmpeg WAV files may include a LIST metadata chunk: locate the real data atom
+  // rather than assuming every WAV has a 44-byte header.
+  let begin=-1
+  for(let i=12;i+8<bytes.length;){
+    const label=String.fromCharCode(...bytes.slice(i,i+4))
+    const size=source.getUint32(i+4,true)
+    if(label==='data'){begin=i+8;break}
+    i+=8+size+(size%2)
+  }
+  assert.ok(begin>0,'PCM WAV data chunk not found')
+  const pcm=bytes.slice(begin)
   const desired=seconds*16000*2
   const raw=new Uint8Array(desired)
   for(let i=0;i<desired;i+=pcm.length)
     raw.set(pcm.slice(0,Math.min(pcm.length,desired-i)),i)
   const out=new Uint8Array(desired+44)
-  out.set(bytes.slice(0,44))
-  out.set(raw,44)
-  const hdr=new DataView(out.buffer)
-  hdr.setUint32(4,desired+36,true)
-  hdr.setUint32(40,desired,true)
+  const view=new DataView(out.buffer)
+  function ascii(offset,s){for(let i=0;i<s.length;i++)view.setUint8(offset+i,s.charCodeAt(i))}
+  ascii(0,'RIFF');view.setUint32(4,desired+36,true);ascii(8,'WAVE')
+  ascii(12,'fmt ');view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,1,true)
+  view.setUint32(24,16000,true);view.setUint32(28,32000,true);view.setUint16(32,2,true);view.setUint16(34,16,true)
+  ascii(36,'data');view.setUint32(40,desired,true);out.set(raw,44)
   return out
 }
 await ready()
