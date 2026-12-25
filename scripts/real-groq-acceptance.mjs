@@ -120,12 +120,19 @@ try {
     const answer=await notes(source,mode)
     console.log('REAL GROQ GPT-OSS 120B '+mode+':',answer.length,'characters; cited source and key theme')
   }
-  // Exercise >5 minutes of real-model processing, without asserting that repetition
-  // is an actual unique 5-minute meeting. Speaker repeated sample is an endurance
-  // fixture, not real 5-minute meeting quality evidence.
-  const end=await transcript(makeWav(fixture,60),'public-jfk-60sec-control')
-  console.log('REAL GROQ 60s public-speech continuity:',end.length,'timestamped segments')
-  assert.ok(end.length>0)
+  // Actual Whisper inference on a 5-minute waveform, sent as two bounded
+  // 4-minute and 1-minute requests. Repeated JFK is an endurance fixture, NOT
+  // evidence that a unique five-minute conversational meeting is accurate.
+  const longA=await transcript(makeWav(fixture,240),'public-jfk-240sec')
+  const longB=await transcript(makeWav(fixture,60),'public-jfk-60sec')
+  const valid=(segments,duration)=>segments.filter(s=>
+    typeof s.text==='string' && s.text.trim() &&
+    Number.isFinite(s.start) && Number.isFinite(s.end) &&
+    s.start>=0 && s.end>s.start && s.end<=duration+1)
+  const a=valid(longA,240),b=valid(longB,60)
+  console.log('REAL GROQ 300s public-speech endurance: first 240s =',a.length,
+    'timestamped segments; remaining 60s =',b.length,'segments')
+  assert.ok(a.length>=10 && b.length>=2,'Real provider lost speech over a five-minute recording.')
   console.log('PASS: real Groq Free Whisper and GPT-OSS credentials, network, auth, notes modes, source control and 60s model workflow')
 } finally {
   const deleted=await request('/account',{method:'DELETE',headers:{Cookie:session}})
