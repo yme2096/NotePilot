@@ -1,8 +1,25 @@
 // The frontend never receives, stores, or transmits a Groq API key.
 import { extractDraft, validateDraftEvidence } from './notes-quality'
-import { textSections } from './groq'
 
 type Input={text:string;mode:string;focus?:string;length?:string}
+function textSections(source:string,max=3500) {
+  const sections:string[]=[]
+  let current=''
+  for(const line of source.split(/\\n+/).filter(Boolean)) {
+    let rest=line
+    while(rest.length>max) {
+      if(current){sections.push(current);current=''}
+      sections.push(rest.slice(0,max))
+      rest=rest.slice(max)
+    }
+    if(current && current.length+rest.length+1>max) {
+      sections.push(current);current=''
+    }
+    if(rest)current+=(current?'\\n':'')+rest
+  }
+  if(current)sections.push(current)
+  return sections
+}
 function status(message:string) { self.postMessage({status:message}) }
 async function infer(text:string,mode:string):Promise<string> {
   let response:Response|undefined
