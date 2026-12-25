@@ -28,6 +28,7 @@ import org.springframework.web.server.ResponseStatusException;
 class Workspace {
     private static final String COOKIE = "notepilot_session";
     private final JdbcTemplate db;
+    private final CloudAI cloud;
     private final ObjectMapper json;
     private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder(11);
     private final boolean secure;
@@ -35,8 +36,9 @@ class Workspace {
     private long window;
     private int attempts;
 
-    Workspace(JdbcTemplate db, ObjectMapper json, @Value("${notepilot.secure-cookie}") boolean secure,
+    Workspace(JdbcTemplate db, ObjectMapper json, CloudAI cloud, @Value("${notepilot.secure-cookie}") boolean secure,
               @Value("${notepilot.origin}") String origin) {
+        this.cloud = cloud;
         this.db = db;
         this.json = json;
         this.secure = secure;
@@ -163,10 +165,12 @@ class Workspace {
         if (!consent) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "External AI consent required");
         byte[] body = http.getInputStream().readNBytes(32769);
         if (body.length > 32768) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
-        return cloud.notes(json.readTree(body));
+        JsonNode payload;
+        try { payload = json.readTree(body); }
+        catch (IOException e) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid notes request"); }
+        return cloud.notes(payload);
     }
 
-    private final CloudAI cloud = new CloudAI();
 
     private void checkOrigin(HttpServletRequest request) {
         if (!origin.equals(request.getHeader("Origin"))) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
