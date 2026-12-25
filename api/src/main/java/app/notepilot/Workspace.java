@@ -156,6 +156,17 @@ class Workspace {
         return cloud.transcribe(file);
     }
 
+    @PostMapping(value="/ai/transcribe-m4a", produces="application/json")
+    String cloudTranscribeM4a(@CookieValue(name=COOKIE, required=false) String token,
+            @RequestHeader(value="X-AI-Consent", defaultValue="false") boolean consent,
+            @RequestParam("file") org.springframework.web.multipart.MultipartFile file,
+            HttpServletRequest http) throws IOException {
+        checkOrigin(http);
+        owner(token);
+        if (!consent) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "External AI consent required");
+        return cloud.transcribeM4a(file);
+    }
+
     @PostMapping(value="/ai/notes", produces="application/json")
     String cloudNotes(@CookieValue(name=COOKIE, required=false) String token,
             @RequestHeader(value="X-AI-Consent", defaultValue="false") boolean consent,
