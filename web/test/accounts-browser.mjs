@@ -89,7 +89,7 @@ try{
   assert.equal(await page.getByRole('button',{name:/Legacy-unassigned/}).count(),0)
   await btn('Account').click()
   await btn('Import legacy local recordings (copy only)').click()
-  assert.equal(await btn('Legacy-unassigned').count(),0,'declined legacy import must not auto-assign')
+  assert.equal(await page.getByRole('button',{name:/Legacy-unassigned/}).count(),0,'declined legacy import must not auto-assign')
   importAllowed=true
   await btn('Import legacy local recordings (copy only)').click()
   await page.getByText(/Imported 1 legacy recordings/).waitFor()
