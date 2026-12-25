@@ -70,6 +70,7 @@ try {
   releaseReload()
   await page.unroute(model,stallDuringReload)
   await page.getByRole('button',{name:/notepilot-release-test\.wav/}).click()
+  await page.getByLabel('AI processing').selectOption('local')
   await retry.click()
   await status.filter({hasText:'Transcript ready.'}).waitFor({timeout:240000})
   console.log('PASS: model failure, cancellation, refresh during retry and recovery from the original saved audio.')
@@ -109,6 +110,7 @@ try {
 
   await button('Notes').click()
   await page.getByLabel('Output').selectOption('Minutes of meeting')
+  await page.getByLabel('AI processing').selectOption('local')
   assert.equal(await button('Generate AI notes (local)').isEnabled(),true)
   const minutes = await page.getByRole('textbox',{name:'Minutes of meeting',exact:true}).inputValue()
   for (const fact of fixture) assert.ok(minutes.includes(fact))
