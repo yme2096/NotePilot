@@ -1,5 +1,7 @@
 name: Real Groq Free acceptance (manual, protected secret)
 on:
+  push:
+    branches: [fix/transcription-notes-quality]
   workflow_dispatch:
 permissions:
   contents: read
