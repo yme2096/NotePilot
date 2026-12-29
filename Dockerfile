@@ -1,7 +1,8 @@
 FROM node:22-alpine AS web
 WORKDIR /build
 COPY web/package*.json ./
-RUN npm install --no-audit --no-fund
+ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm_config_onnxruntime_node_install_cuda=skip
+RUN npm ci --no-audit --no-fund
 COPY web/ .
 RUN npm run build
 
