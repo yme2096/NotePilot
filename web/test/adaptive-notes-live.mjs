@@ -111,7 +111,8 @@ async function download(title,mode,expected=[]){
  assert.match(t,/Recorded:.*Duration:/)
  assert.match(t,/Page 1 of /)
  assert.doesNotMatch(t,/\*\*[^*]+\*\*|^\s*#{1,6}\s|^\s*\|.*\|/m)
- for(const check of expected)assert.match(comparisonText(t),check)
+ // PDF completeness checks preserve literal punctuation and identifiers.
+ for(const check of expected)assert.match(t.normalize('NFKC').replace(/\s+/g,' ').trim(),check)
  console.log('PASS PDF '+mode+' '+d.suggestedFilename()+' '+pages+' pages '+bytes.length+' bytes')
  return {text:t,pages}
 }
