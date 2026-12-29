@@ -41,7 +41,7 @@ const status=page.getByRole('status')
 const email='np-adaptive-'+randomUUID()+'@example.test'
 const password='QA-'+randomUUID()+'-safe!'
 const outputModes=['Detailed notes','Quick summary','Detailed summary','Minutes of meeting']
-const comparisonText=s=>s.normalize('NFKC').replace(/\*\*|__|`/g,'').replace(/[\u2010-\u2015]/g,'-').replace(/\s+/g,' ').trim()
+const comparisonText=s=>s.normalize('NFKC').replace(/\*\*|__|`/g,'').replace(/(\p{L})[-\u2010-\u2015](?=\p{L})/gu,'$1 ').replace(/[\u2010-\u2015]/g,'-').replace(/\s+/g,' ').trim()
 const norm=s=>s.toLowerCase().replace(/[^a-z0-9' ]/g,' ').replace(/'/g,'').trim().split(/\s+/).filter(Boolean)
 function wer(a,b){let p=Array.from({length:b.length+1},(_,i)=>i);for(let i=1;i<=a.length;i++){let r=[i];for(let j=1;j<=b.length;j++)r[j]=Math.min(r[j-1]+1,p[j]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=r}return p[b.length]/a.length}
 let noteCalls=0, lastNote=0, results=[], failures=[]
