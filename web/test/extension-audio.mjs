@@ -152,6 +152,7 @@ navigator.mediaDevices.getUserMedia = async ({audio}) => {
     // The production release requires an account before extension transfer.
     // Create only a disposable test account and clean it up after verification.
     let disposableAccount=false
+    await production.getByLabel('Email').or(production.locator('button.new:enabled')).first().waitFor({state:'visible',timeout:60000})
     if(await production.getByLabel('Email').count()){
       const email='notepilot-extension-accept-'+Date.now()+'@example.test'
       await production.getByRole('button',{name:'Register',exact:true}).click()
