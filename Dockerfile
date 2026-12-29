@@ -9,7 +9,11 @@ FROM maven:3.9-eclipse-temurin-21 AS api
 WORKDIR /build
 COPY api/ .
 COPY --from=web /build/dist/ src/main/resources/static/
-RUN mvn -B -DskipTests package
+RUN set -eu; for attempt in 1 2 3; do \
+      if mvn -U -B -DskipTests package; then exit 0; fi; \
+      echo "Transient Maven dependency failure, retry $attempt/3"; \
+      sleep $((attempt * 20)); \
+    done; exit 1
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app

@@ -21,6 +21,6 @@ test('adjacent windows preserve a split phrase without keeping the same overlap 
   assert.ok(first.readEnd > second.start)
   assert.ok(second.readStart < first.end)
   const text = 'Decision across the boundary'
-  assert.deepEqual(selectWindowSegments([{timestamp:[118, 123], text}], first), [])
-  assert.deepEqual(selectWindowSegments([{timestamp:[3, 8], text}], second), [{start:118, end:123, text}])
+  assert.deepEqual(selectWindowSegments([{timestamp:[26, 31], text}], first), [])
+  assert.deepEqual(selectWindowSegments([{timestamp:[0, 5], text}], second), [{start:26, end:31, text}])
 })
