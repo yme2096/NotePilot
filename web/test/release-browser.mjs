@@ -92,6 +92,7 @@ try {
   for (const output of ['Detailed notes','Quick summary','Detailed summary','Minutes of meeting']) {
     await page.getByLabel('Output').selectOption(output)
     await button('Generate source excerpts').click()
+    await button('Edit notes').click()
     const notes = await page.getByRole('textbox',{name:output,exact:true}).inputValue()
     for (const fact of fixture) assert.ok(notes.includes(fact),output + ' omitted: ' + fact)
   }
@@ -121,6 +122,7 @@ try {
   await page.getByLabel('Output').selectOption('Minutes of meeting')
   await page.getByLabel('AI processing').selectOption('local')
   assert.equal(await button('Generate AI notes (local)').isEnabled(),true)
+  await button('Edit notes').click()
   const minutes = await page.getByRole('textbox',{name:'Minutes of meeting',exact:true}).inputValue()
   for (const fact of fixture) assert.ok(minutes.includes(fact))
   console.log('PASS: saved extractive meeting minutes remain source-backed after refresh; AI is separately invoked.')

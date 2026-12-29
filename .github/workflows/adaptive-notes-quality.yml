@@ -1,0 +1,92 @@
+name: Adaptive notes and real PDF quality
+on:
+  push:
+    branches: [fix/notes-quality-pdf, main]
+    paths: ['web/src/**','web/test/adaptive-notes-live.mjs','api/src/main/java/app/notepilot/CloudAI.java','.github/workflows/adaptive-notes-quality.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: adaptive-notes-quality-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+  npm_config_onnxruntime_node_install_cuda: skip
+jobs:
+  real-quality:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 34
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Start disposable candidate (not production)
+        if: github.ref_name != 'main'
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          test -n "$GROQ_API_KEY" || { echo 'Existing free Groq secret unavailable'; exit 1; }
+          printf 'services:\n  app:\n    environment:\n      - GROQ_API_KEY\n' > /tmp/np-groq-override.yml
+          docker compose -f compose.yaml -f /tmp/np-groq-override.yml up -d --build
+          echo NOTEPILOT_ORIGIN=http://localhost:8080 >> "$GITHUB_ENV"
+      - name: Install browser, speech fixtures and actual PDF extraction tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y espeak-ng ffmpeg poppler-utils
+          cd web
+          npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Prepare authorized human meeting speech with official manual annotations
+        run: |
+          curl -fSL --retry 3 'https://huggingface.co/datasets/FluidInference/ami-corpus-mirror/resolve/722d8891643e1e4dc62cfd0d198fa05a1646c3cc/sdm/ES2004a.Mix-Headset.wav' -o /tmp/np-ami-source.wav
+          ffmpeg -v error -y -ss 50 -i /tmp/np-ami-source.wav -t 155 -ac 1 -ar 16000 -c:a pcm_s16le /tmp/np-ami-155.wav
+          curl -fSL --retry 3 'https://huggingface.co/datasets/FluidInference/ami-corpus-mirror/resolve/722d8891643e1e4dc62cfd0d198fa05a1646c3cc/annotations/ami_public_manual_1.6.2.zip' -o /tmp/np-ami-annotations.zip
+          python3 - <<'PY'
+          import zipfile, xml.etree.ElementTree as E, json
+          z=zipfile.ZipFile('/tmp/np-ami-annotations.zip'); words=[]
+          for file in z.namelist():
+              if file.startswith('words/ES2004a.') and file.endswith('.words.xml'):
+                  for w in E.fromstring(z.read(file)).iter('w'):
+                      if w.get('punc') or not w.text or not w.get('starttime'):continue
+                      t=float(w.get('starttime'))
+                      if 50<=t<205:words.append((t,w.text))
+          words.sort()
+          assert len(words)>100
+          json.dump({'text':' '.join(w[1] for w in words),'duration':155,'source':'AMI ES2004a official manual annotations, CC BY 4.0'},open('/tmp/np-ami-ref.json','w'))
+          PY
+          echo NP_AMI_FILE=/tmp/np-ami-155.wav >> "$GITHUB_ENV"
+          echo NP_AMI_REF=/tmp/np-ami-ref.json >> "$GITHUB_ENV"
+      - name: Wait for this release (not an older healthy app)
+        if: github.ref_name == 'main'
+        run: |
+          origin=https://notepilot-yme2096.onrender.com
+          echo NOTEPILOT_ORIGIN=$origin >> "$GITHUB_ENV"
+          for i in $(seq 1 95); do
+            home=$(curl -fsS --max-time 15 "$origin/" || true)
+            asset=$(echo "$home" | grep -oE '/assets/index-[^"]+\.js' | head -1 || true)
+            if [ -n "$asset" ]; then
+              curl -fsS --max-time 20 "$origin$asset" -o /tmp/notepilot-release.js || true
+              if grep -Fq 'Download PDF' /tmp/notepilot-release.js; then echo 'Improved deployed frontend detected'; exit 0; fi
+            fi
+            sleep 10
+          done
+          echo 'Updated site never arrived'; exit 1
+      - name: Verify authentication and API
+        run: node scripts/api-smoke.mjs
+      - name: Real Whisper and GPT-OSS outputs with direct PDF downloads
+        working-directory: web
+        run: node test/adaptive-notes-live.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: adaptive-notes-evidence
+          path: /tmp/notepilot-adaptive-qa/results.json
+          if-no-files-found: ignore
+      - name: Disposable service diagnostics
+        if: failure() && github.ref_name != 'main'
+        run: docker compose -f compose.yaml -f /tmp/np-groq-override.yml logs --no-color --tail=100
+      - name: Stop disposable services only
+        if: always() && github.ref_name != 'main'
+        run: |
+          if [ -f /tmp/np-groq-override.yml ]; then docker compose -f compose.yaml -f /tmp/np-groq-override.yml down; fi

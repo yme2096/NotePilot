@@ -1,5 +1,5 @@
 // The frontend never receives, stores, or transmits a Groq API key.
-import { extractDraft, validateDraftEvidence } from './notes-quality'
+import { extractDraft, validateAdaptiveDraft, combineAdaptiveDrafts, type AdaptiveDraft } from './notes-quality'
 
 type Input={text:string;mode:string;focus?:string;length?:string}
 function textSections(source:string,max=3500) {
@@ -21,7 +21,7 @@ function textSections(source:string,max=3500) {
   return sections
 }
 function status(message:string) { self.postMessage({status:message}) }
-async function infer(text:string,mode:string):Promise<string> {
+async function infer(text:string,mode:string):Promise<AdaptiveDraft> {
   let response:Response|undefined
   for(let attempt=0; attempt<2; attempt++) {
     try {
@@ -52,14 +52,14 @@ async function infer(text:string,mode:string):Promise<string> {
   if(payload?.choices?.[0]?.finish_reason!=='stop')
     throw new Error('AI notes were truncated or incomplete. Previous notes are unchanged.')
   const draft=extractDraft([{generated_text:payload?.choices?.[0]?.message?.content}])
-  return validateDraftEvidence(draft,text,mode)
+  return validateAdaptiveDraft(draft,text,mode)
 }
 
 async function run(input:Input) {
   if(!input.text.trim()) throw new Error('No source transcript to summarize.')
   const sections=textSections(input.text,3500)
   if(sections.length>12) throw new Error('Cloud demo notes require 10 minutes or fewer.')
-  const drafts:string[]=[]
+  const drafts:AdaptiveDraft[]=[]
   for(let index=0; index<sections.length; index++) {
     status('Groq AI · '+input.mode+' · section '+(index+1)+' of '+sections.length)
     const source=sections[index]
@@ -67,8 +67,7 @@ async function run(input:Input) {
     const draft=await infer(source,input.mode)
     drafts.push(draft)
   }
-  const text='# '+input.mode+' · AI draft (verify with the recording)\n\n'+
-    drafts.map((part,i)=>sections.length===1?part:'## Section '+(i+1)+'\n\n'+part).join('\n\n')
+  const text=combineAdaptiveDrafts(drafts)
   self.postMessage({text,model:'openai/gpt-oss-120b'})
 }
 

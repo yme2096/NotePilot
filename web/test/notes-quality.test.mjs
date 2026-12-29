@@ -43,3 +43,43 @@ test('a heading-only draft cannot masquerade as generated notes',()=>{
  assert.throws(()=>validateDraftEvidence('NotePilot records meetings and transcribes speech.',source),/timestamp/)
  assert.equal(validateDraftEvidence('NotePilot records meetings and transcribes speech. [00:00:00]',source),'NotePilot records meetings and transcribes speech. [00:00:00]')
 })
+
+import { validateAdaptiveDraft, combineAdaptiveDrafts, contentTypes } from '../src/notes-quality.ts'
+test('adaptive notes classify all seven types without mandatory timestamps',()=>{
+ const source='[00:00:01] Java bytecode runs on the Java Virtual Machine.'
+ for(const type of contentTypes){
+   const body=type==='unclear audio'?'Transcription unclear — verify against audio.':type==='lyrical content'?'Brief lyrical recording.':'Java bytecode runs on the Java Virtual Machine.'
+   assert.equal(validateAdaptiveDraft('Content type: '+type+'\n\n'+body,source,'Detailed notes').type,type)
+ }
+})
+test('cloud notes accept omitted timestamps and reject fabricated or malformed timestamps',()=>{
+ const source='[00:00:01] Java bytecode runs on the Java Virtual Machine.'
+ const report='Content type: lecture\n\nJava bytecode runs on the Java Virtual Machine.'
+ assert.match(validateAdaptiveDraft(report,source,'Detailed notes').body,/Virtual Machine/)
+ assert.throws(()=>validateAdaptiveDraft(report+' [00:01:01]',source,'Detailed notes'),/timestamp/)
+ assert.throws(()=>validateAdaptiveDraft(report+' [00:01]',source,'Detailed notes'),/timestamp/)
+ assert.throws(()=>validateAdaptiveDraft(report+' [00:00:01-00:00:03]',source,'Detailed notes'),/timestamp/)
+ assert.throws(()=>validateAdaptiveDraft('Content type: invented\n\n'+report,source,'Detailed notes'),/content type/)
+ assert.throws(()=>validateAdaptiveDraft('Content type: unclear audio\n\nJava bytecode runs on the Java Virtual Machine.',source,'Detailed notes'),/Unclear/)
+ assert.throws(()=>validateAdaptiveDraft('Content type: lyrical content\n\n'+('lyric interpretation '.repeat(40)),source,'Detailed notes'),/disproportionate/)
+})
+test('short notes reject forced tables and cross-section combination does not repeat exact facts',()=>{
+ const source='Java bytecode runs on the Java Virtual Machine.'
+ const body='## Java\nJava bytecode runs on the Java Virtual Machine.'
+ assert.throws(()=>validateAdaptiveDraft('Content type: lecture\n\n| Java | bytecode |\n|---|---|\n|runs|Virtual Machine|',source,'Detailed notes'),/disproportionate/)
+ const out=combineAdaptiveDrafts([{type:'lecture',body},{type:'lecture',body:'Java bytecode runs on the Java Virtual Machine.\nThe heap holds Java objects.'}])
+ assert.equal(out.match(/Java bytecode runs/g).length,1)
+ assert.match(out,/heap holds Java objects/)
+})
+
+
+test('lyrical regression retains literal observations and excludes invented interpretations',()=>{
+ const source='Morning paints the window gold. I walk the quiet road alone. The wind hums through the sleeping trees. Morning paints the window gold.'
+ const response='Content type: lyrical content\n\nMorning is described as painting the window gold, with a solitary walk on a quiet road and wind humming through sleeping trees. The phrase repeats, emphasizing the golden morning scene.'
+ const draft=validateAdaptiveDraft(response,source,'Detailed notes')
+ assert.match(draft.body,/quiet road/)
+ assert.doesNotMatch(draft.body,/emphasiz|symbolis|symboliz/i)
+ const unsupported=validateAdaptiveDraft('Content type: lyrical content\n\nThe repetition emphasizes nostalgia and loneliness.',source,'Detailed notes')
+ assert.match(unsupported.body,/Lyrical content detected/)
+ assert.doesNotMatch(unsupported.body,/nostalgia|loneliness/i)
+})

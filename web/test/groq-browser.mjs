@@ -28,7 +28,7 @@ await context.route('**/api/v1/ai/notes',async route=>{
   assert.equal(body.mode,'Detailed notes')
   assert.match(body.text,/Americans/)
   await route.fulfill({status:200,json:{choices:[{finish_reason:'stop',message:{content:
-    '# Civic responsibility\nFellow Americans are asked to serve their country rather than ask what their country can do for them. [00:00:00]'
+    'Content type: presentation\n\n# Civic responsibility\nFellow Americans are asked to serve their country rather than ask what their country can do for them. [00:00:00]'
   }}]}})
 })
 
@@ -62,6 +62,7 @@ try {
   await page.getByRole('button',{name:'Generate AI notes (Groq)'}).click()
   await page.getByText(/^Groq AI draft ready/).waitFor({timeout:45000})
   assert.equal(noteCalls,1)
+  await page.getByRole('button',{name:'Edit notes',exact:true}).click()
   const notes=await page.getByRole('textbox',{name:'Detailed notes'}).inputValue()
   assert.match(notes,/Civic responsibility/)
   const pending=page.waitForEvent('download')
@@ -78,12 +79,14 @@ try {
   await page.getByRole('button',{name:/notepilot-test.wav/}).click()
   assert.equal(await page.getByRole('textbox',{name:'Transcript segment 1'}).inputValue(),original)
   await page.getByRole('button',{name:'Notes',exact:true}).click()
+  await page.getByRole('button',{name:'Edit notes',exact:true}).click()
   assert.equal(await page.getByRole('textbox',{name:'Detailed notes'}).inputValue(),notes)
   await page.getByRole('button',{name:'Account',exact:true}).click()
   await page.getByRole('button',{name:'Load cloud sessions'}).click()
   await page.getByText('Cloud sessions loaded.').waitFor()
   await page.getByRole('button',{name:'Open local copy'}).first().click()
   await page.getByRole('button',{name:'Notes',exact:true}).click()
+  await page.getByRole('button',{name:'Edit notes',exact:true}).click()
   assert.equal(await page.getByRole('textbox',{name:'Detailed notes'}).inputValue(),notes)
   console.log('PASS: mocked cloud contract — consent, registration, audio, transcript, grounded AI draft, save, refresh, history, export and quota preservation.')
 } finally {await browser.close()}
