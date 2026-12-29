@@ -71,3 +71,15 @@ test('short notes reject forced tables and cross-section combination does not re
  assert.equal(out.match(/Java bytecode runs/g).length,1)
  assert.match(out,/heap holds Java objects/)
 })
+
+
+test('lyrical regression retains literal observations and excludes invented interpretations',()=>{
+ const source='Morning paints the window gold. I walk the quiet road alone. The wind hums through the sleeping trees. Morning paints the window gold.'
+ const response='Content type: lyrical content\n\nMorning is described as painting the window gold, with a solitary walk on a quiet road and wind humming through sleeping trees. The phrase repeats, emphasizing the golden morning scene.'
+ const draft=validateAdaptiveDraft(response,source,'Detailed notes')
+ assert.match(draft.body,/quiet road/)
+ assert.doesNotMatch(draft.body,/emphasiz|symbolis|symboliz/i)
+ const unsupported=validateAdaptiveDraft('Content type: lyrical content\n\nThe repetition emphasizes nostalgia and loneliness.',source,'Detailed notes')
+ assert.match(unsupported.body,/Lyrical content detected/)
+ assert.doesNotMatch(unsupported.body,/nostalgia|loneliness/i)
+})

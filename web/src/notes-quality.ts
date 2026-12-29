@@ -110,6 +110,13 @@ export function validateAdaptiveDraft(raw:string, source:string, mode:string):Ad
       throw new Error('Unclear audio must be marked without invented analysis.')
   } else if(type==='lyrical content'){
     if(tokens>60 || /^\s*\|.*\|/m.test(body))throw new Error('Lyrical notes were disproportionately detailed. Retry.')
+    // A real GPT-OSS draft described what a repeated line 'emphasizes' even
+    // after explicit prompt instructions. Keep only brief, neutral descriptions;
+    // do not convert any remaining interpretive sentence into a source fact.
+    const interpretive=/\b(?:symbolis\w*|symboliz\w*|metaphor\w*|emphasi[sz]\w*|suggest\w*|evok\w*|convey\w*|represent\w*|impli\w*|interpret\w*|express\w*|reflect\w*|emotion\w*|loneliness|depression|nostalgia|spiritual\w*|sentiment\w*|intent\w*|meaning behind|significance|repetition reinforces|mood|tone)\b/i
+    const neutral=body.split(/(?<=[.!?])\s+|\r?\n+/).map(line=>line.replace(/^\s*[-*+#>]+\s*/, '').trim()).filter(line=>line && !interpretive.test(line) && !/^\s*\|/.test(line) && wordCount(line)<=45).slice(0,2).join(' ')
+    const safe=neutral && wordCount(neutral)<=45 ? neutral : 'Lyrical content detected. Review the transcript for the exact wording; no analysis of its meaning is provided.'
+    return {type,body:safe}
   } else {
     if(tokens<Math.min(5,sourceWords))throw new Error('AI returned insufficient substantive notes.')
     if(sourceWords<60 && (tokens>Math.max(75,sourceWords*2) || /^\s*\|.*\|/m.test(body)))
