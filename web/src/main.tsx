@@ -1,4 +1,4 @@
-import { pdfText } from './pdf-text'
+import { MarkdownPreview } from './markdown-preview'
 import { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { get as dbGet, set as dbSet, del as dbDel } from 'idb-keyval'
@@ -41,6 +41,7 @@ function App({identity,onSignOut}:{identity:string;onSignOut:()=>void}) {
   const [focus, setFocus] = useState('')
   const [length, setLength] = useState('Medium')
   const [format, setFormat] = useState('Markdown')
+  const [editingNotes,setEditingNotes] = useState(false)
   const [audioUrl, setAudioUrl] = useState('')
   const [playbackVersion,setPlaybackVersion] = useState(0)
   const [compatibilityPlayback,setCompatibilityPlayback] = useState(false)
@@ -81,7 +82,7 @@ function App({identity,onSignOut}:{identity:string;onSignOut:()=>void}) {
   }, [recording])
   useEffect(() => { if (seconds >= maxSeconds && recorder.current?.state === 'recording') recorder.current.stop() }, [seconds])
 
-  function open(id: string) { select(id); show('Workspace'); showPanel('Transcript'); notify('') }
+  function open(id: string) { setEditingNotes(false); select(id); show('Workspace'); showPanel('Transcript'); notify('') }
   function newSession() { select(undefined); show('New session'); notify('') }
   async function processMedia(blob: Blob, title: string, previous?: Entry) {
     setBusy(true)
@@ -183,34 +184,30 @@ function App({identity,onSignOut}:{identity:string;onSignOut:()=>void}) {
     } catch (cause) { stream?.getTracks().forEach(track => track.stop()); error(cause) }
     finally { setBusy(false) }
   }
-  async function exportEntry(item: Entry) {
+  async function exportEntry(item: Entry, requestedFormat=format) {
     try {
       const note = item.outputs[mode] ?? item.segments.map(cite).join('\n')
       let blob = new Blob([note],{type:'text/plain;charset=utf-8'})
-      const ext = format === 'Markdown' ? 'md' : format.toLowerCase()
-      if (panel==='Notes' && format!=='JSON' && format!=='SRT' && format!=='VTT' && !item.outputs[mode]?.trim()) throw new Error('Generate or edit notes before exporting this output.')
+      const ext = requestedFormat === 'Markdown' ? 'md' : requestedFormat.toLowerCase()
+      let filename = (item.title.replace(/[^\p{L}\p{N} -]/gu,'') || 'NotePilot') + '.' + ext
+      if (panel==='Notes' && requestedFormat!=='JSON' && requestedFormat!=='SRT' && requestedFormat!=='VTT' && !item.outputs[mode]?.trim()) throw new Error('Generate or edit notes before exporting this output.')
       if ((blocked || item.staleOutputs?.includes(mode)) && !confirm('This content has unresolved transcript warnings or notes based on an older transcript. Export unverified material anyway?')) return
-      if (format === 'JSON') blob = new Blob([JSON.stringify(item,null,2)],{type:'application/json'})
-      if (format === 'SRT' || format === 'VTT') blob = new Blob([subtitles(item.segments,format === 'VTT')],{type:'text/plain;charset=utf-8'})
-      if (format === 'DOCX') {
+      if (requestedFormat === 'JSON') blob = new Blob([JSON.stringify(item,null,2)],{type:'application/json'})
+      if (requestedFormat === 'SRT' || requestedFormat === 'VTT') blob = new Blob([subtitles(item.segments,requestedFormat === 'VTT')],{type:'text/plain;charset=utf-8'})
+      if (requestedFormat === 'DOCX') {
         const { Document, Packer, Paragraph } = await import('docx')
         blob = await Packer.toBlob(new Document({sections:[{children:note.split('\n').map(text => new Paragraph(text))}]}))
       }
-      if (format === 'PDF') {
-        const { jsPDF } = await import('jspdf')
-        const printable = pdfText(note)
-        const pdf = new jsPDF()
-        let y = 22
-        for (const line of pdf.splitTextToSize(printable,170) as string[]) {
-          if (y > 275) { pdf.addPage(); y = 22 }
-          pdf.text(line,20,y); y += 6
-        }
-        blob = pdf.output('blob')
+      if (requestedFormat === 'PDF') {
+        const { createNotesPdf, pdfFilename } = await import('./notes-pdf')
+        const outputMode=item.outputs[mode]?.trim()?mode:'Transcript'
+        blob=createNotesPdf({title:item.title,created:item.created,duration:item.duration,mode:outputMode,markdown:note})
+        filename=pdfFilename(item.title,outputMode)
       }
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
-      link.href = url; link.download = item.title.replace(/[^\p{L}\p{N} -]/gu,'') + '.' + ext
-      link.click(); setTimeout(() => URL.revokeObjectURL(url),1000)
+      link.href = url; link.download = filename
+      document.body.appendChild(link);link.click();link.remove();setTimeout(() => URL.revokeObjectURL(url),1000)
     } catch(cause) { error(cause) }
   }
   useEffect(() => {
@@ -229,7 +226,7 @@ function App({identity,onSignOut}:{identity:string;onSignOut:()=>void}) {
     const report = assessTranscript(item.segments,item.duration)
     if (blocked || (report.blocking && !item.transcriptReviewed) || item.transcriptionIssue) { notify('AI notes blocked: ' + [item.transcriptionIssue,...report.warnings].filter(Boolean).join(' ') + ' Review the audio, edit the transcript, or retry transcription.'); return }
     const passages = item.segments.filter(segment=>segment.text.trim())
-    const transcript = passages.map(cite).join('\n')
+    const transcript = passages.map(s=>provider==='groq' && !(item.duration>0 && Number.isFinite(s.start) && s.start>=0 && s.end>=s.start && s.end<=item.duration+1)?(s.speaker?s.speaker+': ':'')+s.text:cite(s)).join('\n')
     if (provider==='groq' && transcript.length > 40000) {
       notify('Cloud demo notes support shorter transcripts (up to 10 minutes). Previous notes are safe.');return
     }
@@ -264,6 +261,7 @@ function App({identity,onSignOut}:{identity:string;onSignOut:()=>void}) {
       if (Object.hasOwn(data,'text')) {
         if (typeof data.text !== 'string' || !data.text.trim()) return finish('AI returned empty notes. Previous notes were kept.')
         update({...item,outputs:{...item.outputs,[targetMode]:data.text},staleOutputs:item.staleOutputs?.filter(m=>m!==targetMode)})
+        setEditingNotes(false)
         showPanel('Notes')
         finish((provider==='groq'?'Groq':'Local')+' AI draft ready. Review required; not verified against audio.')
       }
@@ -366,11 +364,13 @@ function App({identity,onSignOut}:{identity:string;onSignOut:()=>void}) {
           <textarea aria-label={'Transcript segment ' + (index + 1)} value={segment.text} disabled={busy} onChange={e=>update({...entry,transcriptReviewed:false,staleOutputs:Object.keys(entry.outputs) as Mode[],transcriptionIssue:'Transcript edited. Review against the recording before generating fresh notes.',segments:entry.segments.map((s,i)=>i===index?{...s,text:e.target.value}:s)})}/><button disabled={busy} onClick={()=>{if(confirm('Remove this transcript segment? The original audio is preserved.'))update({...entry,transcriptReviewed:false,staleOutputs:Object.keys(entry.outputs) as Mode[],transcriptionIssue:'Transcript edited. Review against the recording before generating fresh notes.',segments:entry.segments.filter((_,i)=>index!==i)})}}>Remove segment</button></div>)}
           {!entry.segments.length && <p>No usable transcript yet. Retry transcription or enter the words while listening to the original recording.</p>}
           {audioUrl && <button disabled={busy} onClick={()=>{const start=Math.min(Math.max(0,audio.current?.currentTime??0),Math.max(0,entry.duration-.1));update({...entry,transcriptReviewed:false,staleOutputs:Object.keys(entry.outputs) as Mode[],transcriptionIssue:'Manual transcript editing in progress. Review the complete recording.',segments:[...entry.segments,{start,end:Math.min(entry.duration,start+5),text:''}].sort((a,b)=>a.start-b.start)})}}>Add transcript segment at playback position</button>}</>}
-        {panel === 'Notes' && <><div className="controls"><label>Output<select disabled={busy} value={mode} onChange={e=>setMode(e.target.value as Mode)}>{modes.map(m=><option key={m}>{m}</option>)}</select></label>
+        {panel === 'Notes' && <><div className="controls"><label>Output<select disabled={busy} value={mode} onChange={e=>{setMode(e.target.value as Mode);setEditingNotes(false)}}>{modes.map(m=><option key={m}>{m}</option>)}</select></label>
           {mode==='Custom notes' && <><label>Focus<input value={focus} onChange={e=>setFocus(e.target.value)}/></label><label>Length<select value={length} onChange={e=>setLength(e.target.value)}>{['Very short','Short','Medium','Detailed','Comprehensive'].map(l=><option key={l}>{l}</option>)}</select></label></>}
           <button disabled={busy || !entry.segments.length || blocked} onClick={()=>{if(!entry.outputs[mode] || confirm('Replace the current notes for this output?'))update({...entry,outputs:{...entry.outputs,[mode]:generate(entry,mode,focus,length)},staleOutputs:entry.staleOutputs?.filter(m=>m!==mode)})}}>Generate source excerpts</button>{<button className="primary" disabled={busy || !entry.segments.length || blocked} onClick={()=>{if(!entry.outputs[mode] || confirm("Replace the current output with an AI draft?")) writeNotes(entry)}}>{provider==='groq'?'Generate AI notes (Groq)':provider==='machine'?'Generate AI notes (local 7B)':'Generate AI notes (local)'}</button>}</div>
-          <small>{'Extractive notes cite source passages. AI drafts are experimental and may omit or misstate details.'}</small>
-          {entry.staleOutputs?.includes(mode) && <p role="alert">These notes were generated before the transcript was edited. Regenerate or verify and edit them before export.</p>}<textarea className="editor" aria-label={mode} disabled={busy} value={entry.outputs[mode] ?? ''} placeholder="Generated notes appear here. Your edits save automatically." onChange={e=>update({...entry,outputs:{...entry.outputs,[mode]:e.target.value},staleOutputs:entry.staleOutputs?.filter(m=>m!==mode)})}/></>}
+          <small>AI drafts require review against the recording. Edits save automatically.</small>
+          {entry.staleOutputs?.includes(mode) && <p role="alert">These notes were generated before the transcript was edited. Regenerate or verify and edit them before export.</p>}
+          <div className="note-toolbar"><button className="primary" disabled={busy || !entry.outputs[mode]?.trim()} onClick={()=>void exportEntry(entry,'PDF')}><Download size={17}/> Download PDF</button><button disabled={busy} onClick={()=>setEditingNotes(v=>!v)}>{editingNotes?'Preview notes':'Edit notes'}</button></div>
+          {editingNotes || !entry.outputs[mode]?.trim() ? <textarea className="editor" aria-label={mode} disabled={busy} value={entry.outputs[mode] ?? ''} placeholder="Generated notes appear here. Your edits save automatically." onChange={e=>{setEditingNotes(true);update({...entry,outputs:{...entry.outputs,[mode]:e.target.value},staleOutputs:entry.staleOutputs?.filter(m=>m!==mode)})}}/> : <MarkdownPreview text={entry.outputs[mode]??''}/>}</>}
         {panel === 'Ask' && <><p>Find passages related to a question.</p><form className="controls" onSubmit={e=>{e.preventDefault(); if(question.trim()){setThread(items=>[...items,{question,segments:retrieve(entry.segments,question)}]);ask('')}}}><input aria-label="Question" placeholder="What did the speaker say about…" value={question} onChange={e=>ask(e.target.value)}/><button className="primary">Find passages</button></form>
           {thread.map((item,index)=><article key={index}><h3>{item.question}</h3>{item.segments.length ? item.segments.map((s,i)=><p key={i}>{cite(s)}</p>) : <p>No matching information in this transcript.</p>}</article>)}</>}
         </section>
