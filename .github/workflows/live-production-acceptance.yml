@@ -18,7 +18,7 @@ jobs:
       - name: Install browser and audio tools
         working-directory: web
         run: |
-          npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.56.1
+          ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.56.1
           npx playwright install --with-deps chromium
           sudo apt-get install -y ffmpeg
       - name: Prepare actual public human speech and manual AMI references
@@ -78,7 +78,7 @@ jobs:
            return message
           }
           async function transcribed(){
-           await page.getByRole('textbox',{name:'Transcript segment 1'}).waitFor({timeout:180000})
+           await page.getByRole('textbox',{name:'Transcript segment 1',exact:true}).waitFor({timeout:180000})
            await page.waitForFunction(()=>!document.querySelector('[role=status] button'),{},{timeout:180000})
            const texts=await page.getByRole('textbox',{name:/Transcript segment /}).evaluateAll(x=>x.map(a=>a.value))
            assert.ok(texts.length>0)
@@ -166,7 +166,7 @@ jobs:
            let saved=await api('/recordings'); assert.equal(saved.status,200)
            assert.ok(saved.body.some(x=>x.title==='QA AMI 300s meeting' && x.outputs['Detailed notes']===edited))
            await b('Transcript').click()
-           let t=page.getByRole('textbox',{name:'Transcript segment 1'});let text=await t.inputValue();await t.fill(text+' ');await t.blur()
+           let t=page.getByRole('textbox',{name:'Transcript segment 1',exact:true});let text=await t.inputValue();await t.fill(text+' ');await t.blur()
            await b('Notes').click()
            assert.ok(await page.getByText(/notes were generated before the transcript was edited/).isVisible())
            await b('All sessions').click()
@@ -382,4 +382,11 @@ jobs:
         working-directory: web
         run: |
           curl -fsS "$NOTEPILOT_ORIGIN/api/v1/auth/providers" | jq -e '.google == false'
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('test/extension-audio.mjs')
+          s=p.read_text()
+          s=s.replace("let disposableAccount=false\n    if(await production.getByLabel('Email').count())", "let disposableAccount=false\n    await production.getByLabel('Email').or(production.locator('button.new:enabled')).first().waitFor({state:'visible',timeout:60000})\n    if(await production.getByLabel('Email').count())")
+          p.write_text(s)
+          PY
           NOTEPILOT_LIVE_TRANSFER=1 node test/extension-audio.mjs
