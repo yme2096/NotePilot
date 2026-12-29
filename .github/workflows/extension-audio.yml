@@ -9,6 +9,9 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+env:
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+  npm_config_onnxruntime_node_install_cuda: skip
 jobs:
   record-and-transfer:
     runs-on: ubuntu-24.04
