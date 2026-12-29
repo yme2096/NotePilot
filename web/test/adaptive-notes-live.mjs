@@ -41,10 +41,10 @@ const status=page.getByRole('status')
 const email='np-adaptive-'+randomUUID()+'@example.test'
 const password='QA-'+randomUUID()+'-safe!'
 const outputModes=['Detailed notes','Quick summary','Detailed summary','Minutes of meeting']
-const comparisonText=s=>s.normalize('NFKC').replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g,' ')
+const comparisonText=s=>s.normalize('NFKC').replace(/\*\*|__|`/g,'').replace(/[\u2010-\u2015]/g,'-').replace(/\s+/g,' ').trim()
 const norm=s=>s.toLowerCase().replace(/[^a-z0-9' ]/g,' ').replace(/'/g,'').trim().split(/\s+/).filter(Boolean)
 function wer(a,b){let p=Array.from({length:b.length+1},(_,i)=>i);for(let i=1;i<=a.length;i++){let r=[i];for(let j=1;j<=b.length;j++)r[j]=Math.min(r[j-1]+1,p[j]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=r}return p[b.length]/a.length}
-let noteCalls=0, lastNote=0, results=[]
+let noteCalls=0, lastNote=0, results=[], failures=[]
 async function pace(){const delay=16000-(Date.now()-lastNote);if(delay>0)await wait(delay);if(noteCalls>0&&noteCalls%4===0)await wait(45000);lastNote=Date.now();noteCalls++}
 async function api(path,method='GET'){
  return page.evaluate(async({path,method})=>{const r=await fetch('/api/v1'+path,{method});return {status:r.status,body:await r.json().catch(()=>null)}},{path,method})
@@ -122,6 +122,7 @@ try{
  await page.getByLabel('Email').fill(email);await page.getByLabel('Password').fill(password)
  await button('Create account').click();await button('New session').waitFor()
  for(const fixture of fixtures){
+  try{
    const asr=await upload(fixture)
    const modes=fixture.id==='Business_Meeting'?outputModes:['Detailed notes']
    const modeNotes={}
@@ -163,6 +164,7 @@ try{
      await download(fixture.id,'Detailed notes',[/Latest edited content/,/Final-marker-987654321/])
      console.log('PASS long formatted edited table, page numbering, latest edits and saved reload PDF')
    }
+  }catch(err){const failure={fixture:fixture.id,error:String(err),status:await status.innerText().catch(()=>'')};failures.push(failure);console.error('FIXTURE FAILED '+JSON.stringify(failure));}
  }
  // No meaningful audio must remain blocked, not turned into an invented story.
  await newSession('Upload media')
@@ -196,9 +198,10 @@ try{
  assert.match(unclear,/unclear|inaudible|unintelligible|verify/i)
  assert.ok(unclear.split(/\s+/).length<=65)
  results.push({fixture:'unclear authored transcript',mode:'Detailed notes',notes:unclear})
+ await writeFile(dir+'/results.json',JSON.stringify({results,failures},null,2))
+ assert.equal(failures.length,0,'One or more real speech quality fixtures failed: '+JSON.stringify(failures))
  console.log('PASS real adaptive notes, exact mode PDF, long edited content, uncertainty and source classification.')
- await writeFile(dir+'/results.json',JSON.stringify(results,null,2))
-}catch(err){console.error('LIVE UI STATUS: '+await status.innerText().catch(()=>''));console.error('BODY: '+(await page.locator('body').innerText()).slice(0,3000));throw err}
+}catch(err){await writeFile(dir+'/results.json',JSON.stringify({results,failures,error:String(err)},null,2));console.error('LIVE UI STATUS: '+await status.innerText().catch(()=>''));console.error('BODY: '+(await page.locator('body').innerText()).slice(0,3000));throw err}
 finally{
  const account=await api('/account').catch(()=>null)
  if(account?.body?.email===email)assert.equal((await api('/account','DELETE')).status,204)
