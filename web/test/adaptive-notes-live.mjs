@@ -41,6 +41,7 @@ const status=page.getByRole('status')
 const email='np-adaptive-'+randomUUID()+'@example.test'
 const password='QA-'+randomUUID()+'-safe!'
 const outputModes=['Detailed notes','Quick summary','Detailed summary','Minutes of meeting']
+const comparisonText=s=>s.normalize('NFKC').replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g,' ')
 const norm=s=>s.toLowerCase().replace(/[^a-z0-9' ]/g,' ').replace(/'/g,'').trim().split(/\s+/).filter(Boolean)
 function wer(a,b){let p=Array.from({length:b.length+1},(_,i)=>i);for(let i=1;i<=a.length;i++){let r=[i];for(let j=1;j<=b.length;j++)r[j]=Math.min(r[j-1]+1,p[j]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=r}return p[b.length]/a.length}
 let noteCalls=0, lastNote=0, results=[]
@@ -110,7 +111,7 @@ async function download(title,mode,expected=[]){
  assert.match(t,/Recorded:.*Duration:/)
  assert.match(t,/Page 1 of /)
  assert.doesNotMatch(t,/\*\*[^*]+\*\*|^\s*#{1,6}\s|^\s*\|.*\|/m)
- for(const check of expected)assert.match(t,check)
+ for(const check of expected)assert.match(comparisonText(t),check)
  console.log('PASS PDF '+mode+' '+d.suggestedFilename()+' '+pages+' pages '+bytes.length+' bytes')
  return {text:t,pages}
 }
@@ -127,10 +128,11 @@ try{
    for(const mode of modes){
      const raw=await notes(mode)
      modeNotes[mode]=raw
-     assert.match(raw,new RegExp('Content type: '+fixture.type,'i'))
-     for(const r of fixture.absent)assert.doesNotMatch(raw,r,'unsupported claim/structure')
+     const comparable=comparisonText(raw)
+     assert.match(comparable,new RegExp('Content type: '+fixture.type,'i'))
+     for(const r of fixture.absent)assert.doesNotMatch(comparable,r,'unsupported claim/structure')
      const expected=mode==='Quick summary'?fixture.required.slice(0,2):fixture.required
-     for(const r of expected)assert.match(raw,r,'missing important source topic')
+     for(const r of expected)assert.match(comparable,r,'missing important source topic')
      if(fixture.type==='lyrical content')assert.ok(raw.split(/\s+/).length<=65,'verse analysis overlong')
      if(fixture.type==='casual conversation')assert.ok(raw.split(/\s+/).length<=80)
      if(fixture.id==='Business_Meeting')await download(fixture.id,mode,[/Option Blue/i])
@@ -140,7 +142,7 @@ try{
    if(fixture.id==='Business_Meeting'){
      assert.ok(modeNotes['Quick summary'].split(/\s+/).length<modeNotes['Detailed notes'].split(/\s+/).length,'quick summary was not shorter')
      assert.equal(new Set(Object.values(modeNotes)).size,4,'different output modes were identical')
-     assert.doesNotMatch(modeNotes['Minutes of meeting'],/by Thursday/i,'deadline was changed from on Thursday to by Thursday')
+     assert.doesNotMatch(comparisonText(modeNotes['Minutes of meeting']),/by Thursday/i,'deadline was changed from on Thursday to by Thursday')
      await page.getByLabel('Output').selectOption('Detailed notes')
      await button('Edit notes').click()
      const rows=Array.from({length:76},(_,i)=>'| Row '+String(i+1).padStart(2,'0')+' | Verified data item '+(i+1)+' |')
