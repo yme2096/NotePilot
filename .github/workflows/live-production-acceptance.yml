@@ -25,23 +25,21 @@ jobs:
         run: |
           curl -fSL --retry 3 https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav -o /tmp/np-jfk-source.wav
           ffmpeg -v error -y -i /tmp/np-jfk-source.wav -ac 1 -ar 48000 -c:a pcm_s16le /tmp/np-jfk.wav
-          curl -fSL --retry 3 --range 0-9999999 'https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/ES2002a/audio/ES2002a.Mix-Headset.wav' -o /tmp/np-ami-p1.wav
-          curl -fSL --retry 3 --range 10000000-11999999 'https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/ES2002a/audio/ES2002a.Mix-Headset.wav' -o /tmp/np-ami-p2.wav
-          if [ "$(wc -c < /tmp/np-ami-p1.wav)" -gt 12000000 ]; then cp /tmp/np-ami-p1.wav /tmp/np-ami-prefix.wav; else cat /tmp/np-ami-p1.wav /tmp/np-ami-p2.wav >/tmp/np-ami-prefix.wav; fi
+          curl -fSL --retry 3 'https://huggingface.co/datasets/FluidInference/ami-corpus-mirror/resolve/722d8891643e1e4dc62cfd0d198fa05a1646c3cc/sdm/ES2004a.Mix-Headset.wav' -o /tmp/np-ami-prefix.wav
           ffmpeg -v error -y -ss 50 -i /tmp/np-ami-prefix.wav -t 300 -ac 1 -ar 16000 -c:a pcm_s16le /tmp/np-ami.wav
-          curl -fSL --retry 3 'https://groups.inf.ed.ac.uk/ami/AMICorpusAnnotations/ami_public_manual_1.6.2.zip' -o /tmp/np-ami-annotations.zip
+          curl -fSL --retry 3 'https://huggingface.co/datasets/FluidInference/ami-corpus-mirror/resolve/722d8891643e1e4dc62cfd0d198fa05a1646c3cc/annotations/ami_public_manual_1.6.2.zip' -o /tmp/np-ami-annotations.zip
           python3 - <<'PY'
           import zipfile, xml.etree.ElementTree as E, json
           z=zipfile.ZipFile('/tmp/np-ami-annotations.zip'); words=[]
           for file in z.namelist():
-              if file.startswith('words/ES2002a.') and file.endswith('.words.xml'):
+              if file.startswith('words/ES2004a.') and file.endswith('.words.xml'):
                   for w in E.fromstring(z.read(file)).iter('w'):
                       if w.get('punc') or not w.text or not w.get('starttime'):continue
                       t=float(w.get('starttime'))
                       if 50<=t<350:words.append((t,w.text))
           words.sort()
-          assert len(words)>500
-          json.dump({'text':' '.join(w[1] for w in words),'duration':300,'source':'AMI ES2002a official manual annotations 1.6.2, 50–350s, CC BY 4.0'},open('/tmp/np-ami-ref.json','w'))
+          assert len(words)>400
+          json.dump({'text':' '.join(w[1] for w in words),'duration':300,'source':'AMI ES2004a official manual annotations 1.6.2, 50–350s, CC BY 4.0'},open('/tmp/np-ami-ref.json','w'))
           PY
           ffprobe -v error -show_entries format=duration -of default=nw=1 /tmp/np-ami.wav
       - name: Wait for new release and test live API security
@@ -188,7 +186,7 @@ jobs:
           NODE
           node test/live-production-actual.mjs
       - name: Production browser account isolation and deletion
-        if: always()
+        if: success() || failure()
         working-directory: web
         run: |
           cat > test/accounts-live.mjs <<'NODE'
@@ -377,8 +375,11 @@ jobs:
             await browser.close()
           }
           NODE
+          curl -fsS "$NOTEPILOT_ORIGIN/api/v1/auth/providers" | jq -e '.google == false'
           node test/accounts-live.mjs
       - name: Production extension transfer
-        if: always()
+        if: success() || failure()
         working-directory: web
-        run: NOTEPILOT_LIVE_TRANSFER=1 node test/extension-audio.mjs
+        run: |
+          curl -fsS "$NOTEPILOT_ORIGIN/api/v1/auth/providers" | jq -e '.google == false'
+          NOTEPILOT_LIVE_TRANSFER=1 node test/extension-audio.mjs
