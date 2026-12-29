@@ -11,10 +11,12 @@ const origin=process.env.NOTEPILOT_ORIGIN??'http://localhost:8080'
 const dir='/tmp/notepilot-adaptive-qa'
 await mkdir(dir,{recursive:true})
 const fixtures=[
+ {id:'Git_Tutorial',type:'technical tutorial',voice:'en-us',text:'In this tutorial, open the terminal. Type git status and press Enter. If the changes are ready, type git add followed by the file name. Then type git commit with a message.',required:[/git status/i,/git add/i,/git commit/i],absent:[/git push|git clone|github login/i]},
+ {id:'Project_Presentation',type:'presentation',voice:'en-us',text:'Welcome to our project presentation. Campus Library is a web application for finding books. Our team built search and borrowing history. In the pilot, thirty students used the application. The next goal is to improve search.',required:[/Campus Library/i,/search/i,/borrowing history/i,/30|thirty/i],absent:[/machine learning|paid subscription|implemented recommendations/i]},
  {id:'Java_Lecture',type:'lecture',voice:'en-us',text:'Today we will learn about Java. Java source code is compiled into bytecode. The Java Virtual Machine executes bytecode. The just in time compiler compiles frequently used code into machine code. The garbage collector reclaims memory from objects that are no longer reachable. The heap holds objects. Each thread has its own stack for method calls. Java bytecode can run on platforms with compatible virtual machines.',required:[/Java/i,/bytecode/i,/virtual machine|JVM/i,/garbage collect/i,/heap/i,/stack/i],absent:[/python|javascript|inheritance|polymorphism/i]},
- {id:'Business_Meeting',type:'meeting',voice:'en-gb',text:'This is the weekly project meeting. We approved Option Blue for the launch on Friday. Priya will send the final report on Thursday. Our budget is five hundred rupees. The printer is low on ink. No purchase was assigned. We discussed Option Green but it was not approved. The next meeting is Monday.',required:[/Option Blue/i,/report/i,/Thursday/i,/Friday/i,/Monday/i],absent:[/purchase (?:new|more) ink|buy ink|replace (?:the )?printer|Option Green (?:was|is) approved/i]},
- {id:'Casual_Conversation',type:'casual conversation',voice:'en-us',text:'Are you going to the library today? Yes, after lunch. I will return the database book. Shall we have coffee? Sure, let us meet at the cafe at three.',required:[/library/i,/coffee|cafe/i],absent:[/decision log|action items|stakeholder|anxiety|emotion/i]},
- {id:'Original_Spoken_Verse',type:'lyrical content',voice:'en-us',text:'Morning paints the window gold. I walk the quiet road alone. The wind hums through the sleeping trees. Morning paints the window gold.',required:[],absent:[/symbolis|symboliz|metaphor|loneliness|depression|emotional|nostalgia|spiritual/i]}
+ {id:'Business_Meeting',type:'meeting',voice:'en-gb',text:'This is the weekly project meeting. We approved Option Blue for the launch on Friday. Priya will send the final report on Thursday. Our budget is five hundred rupees. The printer is low on ink. No purchase was assigned. We discussed Option Green but it was not approved. The next meeting is Monday.',required:[/Option Blue/i,/report/i,/Thursday/i,/Friday/i,/Monday/i,/Priya/i,/500|five hundred/i,/Option Green/i],absent:[/purchase (?:new|more) ink|buy ink|replace (?:the )?printer|Option Green (?:was|is) approved/i]},
+ {id:'Casual_Conversation',type:'casual conversation',voice:'en-us',text:'Are you going to the library today? Yes, after lunch. I will return the database book. Shall we have coffee? Sure, let us meet at the cafe at three.',required:[/library/i,/coffee|cafe/i],absent:[/decision log|action items|stakeholder|anxiety|emotion|Person [AB]|Speaker [12]/i]},
+ {id:'Original_Spoken_Verse',type:'lyrical content',voice:'en-us',text:'Morning paints the window gold. I walk the quiet road alone. The wind hums through the sleeping trees. Morning paints the window gold.',required:[],absent:[/symbolis|symboliz|metaphor|loneliness|depression|emotional|nostalgia|spiritual|emphasi[sz]|repetition suggests/i]}
 ]
 for(const fixture of fixtures){
  const file=dir+'/'+fixture.id+'.wav'
@@ -27,6 +29,7 @@ if(process.env.NP_AMI_FILE && process.env.NP_AMI_REF){
  fixtures.push({id:'AMI_Human_Meeting',type:'meeting',file:process.env.NP_AMI_FILE,text,maxWer:.4,required:[/remote[\s\p{Pd}]+control/iu,/functional design/i,/conceptual design/i,/detailed design/i],absent:[/re-stock|restock|purchase marker/i]})
 }
 execFileSync('ffmpeg',['-v','error','-y','-f','lavfi','-i','anullsrc=r=16000:cl=mono','-t','6','-c:a','pcm_s16le',dir+'/unclear-silence.wav'])
+execFileSync('ffmpeg',['-v','error','-y','-i',fixtures[0].file,'-f','lavfi','-i','anoisesrc=color=white:amplitude=0.007:r=16000','-filter_complex','[0:a]lowpass=f=220,volume=0.005[a];[a][1:a]amix=inputs=2:duration=first','-t','7','-ac','1','-ar','16000','-c:a','pcm_s16le',dir+'/unclear-muffled.wav'])
 
 const browser=await chromium.launch({args:['--no-sandbox']})
 const context=await browser.newContext({acceptDownloads:true})
@@ -55,7 +58,7 @@ async function upload(fixture){
  await newSession('Upload media')
  await page.locator('input[type=file]').setInputFiles(fixture.file)
  await page.locator('audio').waitFor()
- await page.waitForFunction(()=>!document.querySelector('[role=status] button'),{},{timeout:150000})
+ await page.waitForFunction(()=>{const el=document.querySelector('[role=status]');return el && !el.querySelector('button') && /^(Transcript ready\.|Transcript needs review:|Transcription failed:|Retry needs review:|Cloud transcription not authorized|No meaningful transcript)/.test(el.textContent??'')},{},{timeout:150000})
  const transcript=(await page.getByRole('textbox',{name:/Transcript segment /}).evaluateAll(x=>x.map(a=>a.value))).join(' ')
  const rate=wer(norm(fixture.text),norm(transcript))
  console.log('REAL WHISPER '+fixture.id+' WER '+(rate*100).toFixed(2)+'%: '+transcript)
@@ -73,7 +76,7 @@ async function notes(mode){
  await page.getByLabel('Output').selectOption(mode)
  await pace()
  await button('Generate AI notes (Groq)').click()
- await page.waitForFunction(()=>!document.querySelector('[role=status] button'),{},{timeout:150000})
+ await page.waitForFunction(()=>{const el=document.querySelector('[role=status]');return el && !el.querySelector('button') && /^(Groq AI draft ready|AI failed:|AI returned empty|AI notes blocked:|Cloud notes not authorized)/.test(el.textContent??'')},{},{timeout:150000})
  assert.match(await status.innerText(),/Groq AI draft ready/,'Actual model failed')
  const preview=page.getByLabel('Formatted notes',{exact:true})
  await preview.waitFor()
@@ -98,6 +101,11 @@ async function download(title,mode,expected=[]){
  const info=execFileSync('pdfinfo',[path],{encoding:'utf8'})
  const pages=Number(/Pages:\s+(\d+)/.exec(info)?.[1])
  assert.ok(pages>0)
+ const bbox=execFileSync('pdftotext',['-bbox-layout',path,'-'],{encoding:'utf8'})
+ for(const m of bbox.matchAll(/<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)"/g)){
+   const [x0,y0,x1,y1]=m.slice(1).map(Number)
+   assert.ok(x0>=0&&y0>=0&&x1<=596&&y1<=843,'PDF content extends outside A4 page')
+ }
  assert.match(t,new RegExp(title.replaceAll('_','[_ ]'),'i'))
  assert.match(t,/Recorded:.*Duration:/)
  assert.match(t,/Page 1 of /)
@@ -115,8 +123,10 @@ try{
  for(const fixture of fixtures){
    const asr=await upload(fixture)
    const modes=fixture.id==='Business_Meeting'?outputModes:['Detailed notes']
+   const modeNotes={}
    for(const mode of modes){
      const raw=await notes(mode)
+     modeNotes[mode]=raw
      assert.match(raw,new RegExp('Content type: '+fixture.type,'i'))
      for(const r of fixture.absent)assert.doesNotMatch(raw,r,'unsupported claim/structure')
      const expected=mode==='Quick summary'?fixture.required.slice(0,2):fixture.required
@@ -128,6 +138,9 @@ try{
    }
    // Exercise long, edited, saved notes in a true PDF, with a table that spans pages.
    if(fixture.id==='Business_Meeting'){
+     assert.ok(modeNotes['Quick summary'].split(/\s+/).length<modeNotes['Detailed notes'].split(/\s+/).length,'quick summary was not shorter')
+     assert.equal(new Set(Object.values(modeNotes)).size,4,'different output modes were identical')
+     assert.doesNotMatch(modeNotes['Minutes of meeting'],/by Thursday/i,'deadline was changed from on Thursday to by Thursday')
      await page.getByLabel('Output').selectOption('Detailed notes')
      await button('Edit notes').click()
      const rows=Array.from({length:76},(_,i)=>'| Row '+String(i+1).padStart(2,'0')+' | Verified data item '+(i+1)+' |')
@@ -153,11 +166,19 @@ try{
  await newSession('Upload media')
  await page.locator('input[type=file]').setInputFiles(dir+'/unclear-silence.wav')
  await page.locator('audio').waitFor()
- await page.waitForFunction(()=>!document.querySelector('[role=status] button'),{},{timeout:150000})
+ await page.waitForFunction(()=>{const el=document.querySelector('[role=status]');return el && !el.querySelector('button') && /^(Transcript ready\.|Transcript needs review:|Transcription failed:|Retry needs review:|Cloud transcription not authorized|No meaningful transcript)/.test(el.textContent??'')},{},{timeout:150000})
  const unclearStatus=await status.innerText()
  await button('Notes').click()
  assert.equal(await button('Generate AI notes (Groq)').isDisabled(),true)
  console.log('PASS silence: '+unclearStatus+'; generation blocked')
+ await newSession('Upload media')
+ await page.locator('input[type=file]').setInputFiles(dir+'/unclear-muffled.wav')
+ await page.locator('audio').waitFor()
+ await page.waitForFunction(()=>{const el=document.querySelector('[role=status]');return el && !el.querySelector('button') && /^(Transcript ready\.|Transcript needs review:|Transcription failed:|Retry needs review:|Cloud transcription not authorized|No meaningful transcript)/.test(el.textContent??'')},{},{timeout:150000})
+ const muffledStatus=await status.innerText()
+ await button('Notes').click()
+ assert.equal(await button('Generate AI notes (Groq)').isDisabled(),true)
+ console.log('PASS unclear muffled speech: '+muffledStatus+'; no unreviewed notes')
  // Independently test the real model's uncertain-transcript behavior using intentionally
  // unclear source text; this is not a claim that the silence produced these words.
  await pace()
