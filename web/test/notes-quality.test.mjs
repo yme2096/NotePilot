@@ -83,3 +83,20 @@ test('lyrical regression retains literal observations and excludes invented inte
  assert.match(unsupported.body,/Lyrical content detected/)
  assert.doesNotMatch(unsupported.body,/nostalgia|loneliness/i)
 })
+
+test('spoken tutorial instructions do not acquire executable flags or invented placeholders',()=>{
+ const source='[00:00:00] Open the terminal. Type git status and press enter. If changes are ready, type git add followed by the file name. Then type git commit with a message.'
+ const raw='Content type: Technical tutorial\n\n- Open the terminal.\n- Run `git status` and press Enter.\n- Execute `git add <file‑name>`.\n- Commit the changes with `git commit -m "your message"`.'
+ const result=validateAdaptiveDraft(raw,source,'Detailed notes').body
+ assert.doesNotMatch(result,/-m|<file|your message/)
+ assert.match(result,/git commit with a message/)
+ assert.match(result,/git add followed by the file name/)
+ assert.match(result,/git status/)
+ const explicit=validateAdaptiveDraft('Content type: Technical tutorial\n\n- Open the terminal and run `git commit -m "Release"`.','Open the terminal and run git commit -m "Release".','Detailed notes')
+ assert.match(explicit.body,/-m "Release"/)
+})
+test('unsupported performance explanations are replaced by the recorded teaching point',()=>{
+ const source='The just-in-time compiler compiles frequently used code into machine code.'
+ const result=validateAdaptiveDraft('Content type: Lecture\n\n- A just-in-time compiler translates frequently used code into native machine code at runtime.',source,'Detailed notes')
+ assert.equal(result.body,'- '+source)
+})

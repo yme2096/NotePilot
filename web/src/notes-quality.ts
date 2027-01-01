@@ -93,13 +93,41 @@ const timeToken = /\[\d{1,2}:\d{2}(?::\d{2})?[^\]\r\n]*\]/g
 const sourceTime = /\[\d{2}:\d{2}:\d{2}\]/g
 const wordCount = (s:string) => (s.match(/[\p{L}\p{N}]+/gu)??[]).length
 
+// A model may turn a spoken instruction into executable syntax or add a
+// rationale from its training. For suspect lines, recover only a uniquely
+// matching source sentence. Leave ambiguous instructions visibly uncertain.
+function groundTechnicalLines(body:string, source:string) {
+  const plain=(s:string)=>s.normalize('NFKC').replace(/[\u2010-\u2015]/g,'-').replace(/[*`]/g,'').replace(/\s+/g,' ').trim()
+  const sentences=source.replace(sourceTime,' ').split(/(?<=[.!?])\s+|\n+/).map(s=>s.trim()).filter(Boolean)
+  const flags=(s:string)=>plain(s).match(/(?<![\w-])--?[a-zA-Z][\w-]*/g)??[]
+  const evidence=plain(source).toLowerCase()
+  const words=(s:string)=>new Set(plain(s).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)?.filter(w=>!['and','the','with','are','for','from','then','into','that','this','you','your','use','run','type'].includes(w))??[])
+  const anchors=sentences.map(sentence=>({sentence,terms:words(sentence),options:flags(sentence)}))
+  return body.split('\n').map(line=>{
+    const options=flags(line)
+    const templates=plain(line).match(/<[\w.-]+>/g)??[]
+    const extra=(plain(line).toLowerCase().match(/\b(?:at runtime|native machine code|for faster execution|to improve performance|for better performance)\b/g)??[]).some(x=>!evidence.includes(x))
+    if(!options.length && !templates.some(x=>!evidence.includes(x.toLowerCase())) && !extra)return line
+    const terms=words(line)
+    const ranked=anchors.map(a=>({...a,score:[...terms].filter(w=>a.terms.has(w)).length})).sort((a,b)=>b.score-a.score)
+    const top=ranked[0]
+    if(!extra && !templates.length && top && options.every(o=>top.options.includes(o)))return line
+    if(plain(source).includes(plain(line).replace(/^[-+]\s+/,'')))return line
+    const marker=line.match(/^\s*(?:[-+*]|\d+[.)])\s+/)?.[0]??''
+    if(!top || top.score<2 || top.score===(ranked[1]?.score??0) || top.sentence.length>400)
+      return marker+'Technical detail unclear — verify against the transcript.'
+    return marker+top.sentence
+  }).join('\n')
+}
+
 // Cloud notes have an explicit classification, but citations are optional.
 // Preserve stricter legacy-model checks for the optional local providers.
 export function validateAdaptiveDraft(raw:string, source:string, mode:string):AdaptiveDraft {
   const match = /^Content type:\s*(lecture|meeting|technical tutorial|presentation|casual conversation|lyrical content|unclear audio)[ \t]*\r?\n/i.exec(raw.trim())
   if(!match) throw new Error('AI could not identify the recording content type. Retry; previous notes are safe.')
   const type=match[1].toLowerCase() as ContentType
-  const body = extractDraft([{generated_text:raw.trim().slice(match[0].length)}])
+  const generated = extractDraft([{generated_text:raw.trim().slice(match[0].length)}])
+  const body = type==='technical tutorial' || type==='lecture' ? groundTechnicalLines(generated,source) : generated
   const stamps=new Set(source.match(sourceTime)??[])
   if((body.match(timeToken)??[]).some(t=>!stamps.has(t))) throw new Error('AI produced an unsupported timestamp. Draft rejected.')
   if(/<(?:script|iframe|object|embed|style)\b/i.test(body))throw new Error('AI returned a non-note response.')
