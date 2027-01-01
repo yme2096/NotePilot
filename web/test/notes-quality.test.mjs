@@ -100,3 +100,12 @@ test('unsupported performance explanations are replaced by the recorded teaching
  const result=validateAdaptiveDraft('Content type: Lecture\n\n- A just-in-time compiler translates frequently used code into native machine code at runtime.',source,'Detailed notes')
  assert.equal(result.body,'- '+source)
 })
+
+test('informal design feedback cannot become a new material restriction',()=>{
+ const raw='Content type: Meeting\n\n- The remote control should be trendy and user friendly.\n- Non‑metallic, trendy design.'
+ const source='The remote control should be trendy and user friendly, not a hunk of metal.'
+ const draft=validateAdaptiveDraft(raw,source,'Detailed notes')
+ assert.doesNotMatch(draft.body,/metallic/)
+ assert.match(draft.body,/Restriction unclear/)
+ assert.match(validateAdaptiveDraft(raw,source+' The design must be non-metallic.','Detailed notes').body,/metallic/)
+})

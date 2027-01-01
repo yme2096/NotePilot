@@ -26,7 +26,7 @@ for(const fixture of fixtures){
 }
 if(process.env.NP_AMI_FILE && process.env.NP_AMI_REF){
  const text=JSON.parse(await readFile(process.env.NP_AMI_REF,'utf8')).text
- fixtures.push({id:'AMI_Human_Meeting',type:'meeting',file:process.env.NP_AMI_FILE,text,maxWer:.4,required:[/remote[\s\p{Pd}]+control/iu,/functional design/i,/conceptual design/i,/detailed design/i],absent:[/re-stock|restock|purchase marker/i]})
+ fixtures.push({id:'AMI_Human_Meeting',type:'meeting',file:process.env.NP_AMI_FILE,text,maxWer:.4,required:[/remote[\s\p{Pd}]+control/iu,/functional design/i,/conceptual design/i,/detailed design/i],absent:[/re-stock|restock|purchase marker|non[ -]?metallic|metal[ -]?free/i]})
 }
 execFileSync('ffmpeg',['-v','error','-y','-f','lavfi','-i','anullsrc=r=16000:cl=mono','-t','6','-c:a','pcm_s16le',dir+'/unclear-silence.wav'])
 execFileSync('ffmpeg',['-v','error','-y','-i',fixtures[0].file,'-f','lavfi','-i','anoisesrc=color=white:amplitude=0.007:r=16000','-filter_complex','[0:a]lowpass=f=220,volume=0.005[a];[a][1:a]amix=inputs=2:duration=first','-t','7','-ac','1','-ar','16000','-c:a','pcm_s16le',dir+'/unclear-muffled.wav'])

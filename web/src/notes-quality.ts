@@ -120,6 +120,20 @@ function groundTechnicalLines(body:string, source:string) {
   }).join('\n')
 }
 
+// Reject a new exclusion such as "non-metallic" inferred from informal
+// feedback. Keep the uncertainty visible without guessing a replacement.
+function checkRestrictions(body:string,source:string){
+  const normalized=(s:string)=>s.toLowerCase().replace(/[\u2010-\u2015]/g,'-')
+  const evidence=normalized(source)
+  const restriction=/\b(?:non[- ]?(?:metallic|toxic|flammable|conductive|magnetic|porous)|(?:metal|plastic|lead|latex|gluten|sugar|allergen|dairy)[- ]free)\b/g
+  return body.split('\n').map(line=>{
+    const claims=normalized(line).match(restriction)??[]
+    if(!claims.some(claim=>!evidence.includes(claim)))return line
+    const marker=line.match(/^\s*(?:[-+*]|\d+[.)])\s+/)?.[0]??''
+    return marker+'Restriction unclear — check the original wording before treating it as a requirement.'
+  }).join('\n')
+}
+
 // Cloud notes have an explicit classification, but citations are optional.
 // Preserve stricter legacy-model checks for the optional local providers.
 export function validateAdaptiveDraft(raw:string, source:string, mode:string):AdaptiveDraft {
@@ -127,7 +141,8 @@ export function validateAdaptiveDraft(raw:string, source:string, mode:string):Ad
   if(!match) throw new Error('AI could not identify the recording content type. Retry; previous notes are safe.')
   const type=match[1].toLowerCase() as ContentType
   const generated = extractDraft([{generated_text:raw.trim().slice(match[0].length)}])
-  const body = type==='technical tutorial' || type==='lecture' ? groundTechnicalLines(generated,source) : generated
+  const grounded = type==='technical tutorial' || type==='lecture' ? groundTechnicalLines(generated,source) : generated
+  const body = type==='meeting' || type==='presentation' ? checkRestrictions(grounded,source) : grounded
   const stamps=new Set(source.match(sourceTime)??[])
   if((body.match(timeToken)??[]).some(t=>!stamps.has(t))) throw new Error('AI produced an unsupported timestamp. Draft rejected.')
   if(/<(?:script|iframe|object|embed|style)\b/i.test(body))throw new Error('AI returned a non-note response.')
