@@ -99,7 +99,7 @@ const wordCount = (s:string) => (s.match(/[\p{L}\p{N}]+/gu)??[]).length
 function groundTechnicalLines(body:string, source:string) {
   const plain=(s:string)=>s.normalize('NFKC').replace(/[\u2010-\u2015]/g,'-').replace(/[*`]/g,'').replace(/\s+/g,' ').trim()
   const sentences=source.replace(sourceTime,' ').split(/(?<=[.!?])\s+|\n+/).map(s=>s.trim()).filter(Boolean)
-  const flags=(s:string)=>plain(s).match(/(?<![\w-])--?[a-zA-Z][\w-]*/g)??[]
+  const flags=(s:string):string[]=>plain(s).match(/(?<![\w-])--?[a-zA-Z][\w-]*/g)??[]
   const evidence=plain(source).toLowerCase()
   const words=(s:string)=>new Set(plain(s).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)?.filter(w=>!['and','the','with','are','for','from','then','into','that','this','you','your','use','run','type'].includes(w))??[])
   const anchors=sentences.map(sentence=>({sentence,terms:words(sentence),options:flags(sentence)}))
